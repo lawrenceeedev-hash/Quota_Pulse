@@ -1,0 +1,54 @@
+appId: com.quotapulse.app
+productName: QuotaPulse
+copyright: Copyright © 2026 Lawrence-HoRo
+electronVersion: "45.8.2"
+asar: true
+
+directories:
+  app: desktop/app-stage
+  output: release
+  buildResources: desktop/build
+
+files:
+  - main.cjs
+  - preload.cjs
+  - package.json
+
+extraResources:
+  - from: web/dist
+    to: web-dist
+    filter:
+      - "**/*"
+
+win:
+  icon: desktop/build/icon.ico
+  target:
+    - target: nsis
+      arch:
+        - x64
+    - target: portable
+      arch:
+        - x64
+    - target: msi
+      arch:
+        - x64
+
+nsis:
+  oneClick: false
+  perMachine: false
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: true
+  createStartMenuShortcut: true
+  shortcutName: QuotaPulse
+  artifactName: "${productName}-${version}-Setup-${arch}.${ext}"
+
+portable:
+  artifactName: "${productName}-${version}-Portable-${arch}.${ext}"
+
+msi:
+  oneClick: false
+  perMachine: false
+  createDesktopShortcut: true
+  createStartMenuShortcut: true
+  shortcutName: QuotaPulse
+  artifactName: "${productName}-${version}-${arch}.${ext}"

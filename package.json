@@ -18,9 +18,13 @@
     "test": "npm run build:shared && npm --workspace=server run test",
     "dev:server": "npm run build:shared && npm --workspace=server run dev",
     "dev:web": "npm --workspace=web run dev",
-    "start:desktop": "npm run build && npm --workspace=desktop run start"
+    "start:desktop": "npm run build && npm --workspace=desktop run start",
+    "build:icon": "node desktop/scripts/generate-icon.mjs",
+    "stage:desktop": "node desktop/scripts/prepare-stage.mjs",
+    "dist:win": "npm run build && npm run build:icon && npm run stage:desktop && electron-builder --config desktop/electron-builder.yml --win"
   },
   "devDependencies": {
+    "electron-builder": "^26.18.0",
     "typescript": "^5.8.3"
   },
   "allowScripts": {

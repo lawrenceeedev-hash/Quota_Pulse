@@ -9,13 +9,20 @@ export type { AdapterFetchFn } from './adapters/httpClient.js';
 export { openDirectoryInVscode } from './services/vscodeLauncher.js';
 export type { OpenVscodeResult } from './services/vscodeLauncher.js';
 
-const __filename = fileURLToPath(import.meta.url);
-const __dirname = path.dirname(__filename);
+const currentFilename =
+  typeof __filename !== 'undefined'
+    ? __filename
+    : import.meta.url
+      ? fileURLToPath(import.meta.url)
+      : '';
+const currentDirname = currentFilename
+  ? path.dirname(currentFilename)
+  : process.cwd();
 
 async function main(): Promise<void> {
   const port = Number(process.env.PORT ?? 47890);
   const host = '127.0.0.1';
-  const projectRoot = path.resolve(__dirname, '..', '..');
+  const projectRoot = path.resolve(currentDirname, '..', '..');
   const dbPath =
     process.env.QUOTA_DB_PATH ?? path.join(projectRoot, 'data', 'app.db');
   const staticDir =
@@ -34,8 +41,10 @@ async function main(): Promise<void> {
 }
 
 const isDirectEntry =
-  process.argv[1] &&
-  path.resolve(process.argv[1]) === path.resolve(__filename);
+  typeof __filename === 'undefined' &&
+  currentFilename.length > 0 &&
+  typeof process.argv[1] === 'string' &&
+  path.resolve(process.argv[1]) === path.resolve(currentFilename);
 
 if (isDirectEntry) {
   main().catch((err) => {

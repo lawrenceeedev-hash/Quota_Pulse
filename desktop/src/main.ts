@@ -23,9 +23,11 @@ import {
 } from '@quota/server';
 import type { QuotaSnapshot } from '@quota/shared';
 
-const __filename = fileURLToPath(import.meta.url);
-const __dirname = path.dirname(__filename);
-const projectRoot = path.resolve(__dirname, '..', '..');
+const currentDir =
+  typeof __dirname !== 'undefined'
+    ? __dirname
+    : path.dirname(fileURLToPath(import.meta.url));
+const projectRoot = path.resolve(currentDir, '..', '..');
 
 let mainWindow: Electron.BrowserWindow | null = null;
 let tray: Electron.Tray | null = null;
@@ -233,14 +235,17 @@ function setMiniMode(enabled: boolean): boolean {
 }
 
 async function startLocalServer(): Promise<string> {
+  const dataBaseDir = app.isPackaged ? app.getPath('userData') : projectRoot;
   const dbPath =
-    process.env.QUOTA_DB_PATH ?? path.join(projectRoot, 'data', 'app.db');
-  const staticDir = path.join(projectRoot, 'web', 'dist');
+    process.env.QUOTA_DB_PATH ?? path.join(dataBaseDir, 'data', 'app.db');
+  const staticDir = app.isPackaged
+    ? path.join(process.resourcesPath, 'web-dist')
+    : path.join(projectRoot, 'web', 'dist');
 
   serverCtx = await createAppServer({
     dbPath,
     staticDir,
-    appBaseDir: projectRoot,
+    appBaseDir: dataBaseDir,
     autoStartPoller: true,
   });
 
@@ -255,7 +260,7 @@ async function startLocalServer(): Promise<string> {
 }
 
 function createMainWindow(): void {
-  const preloadPath = path.join(__dirname, 'preload.cjs');
+  const preloadPath = path.join(currentDir, 'preload.cjs');
   mainWindow = new BrowserWindow({
     width: 1240,
     height: 780,
@@ -474,6 +479,10 @@ if (!gotLock) {
       return { action: 'deny' };
     });
   });
+
+  if (process.platform === 'win32') {
+    app.setAppUserModelId('com.quotapulse.app');
+  }
 
   app.whenReady().then(async () => {
     setAdapterFetch(async (url, init) => {
