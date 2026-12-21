@@ -1,0 +1,215 @@
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { afterEach, describe, expect, it } from 'vitest';
+import { DEFAULT_SSH_MOUNT_MAPPINGS } from '@quota/shared';
+import { createAppServer, type RunningAppContext } from '../src/app.js';
+import {
+  buildRemoteCollectScript,
+  shellSingleQuote,
+  translateToSshMount,
+} from '../src/services/workspaceCollector.js';
+import {
+  getIsoWeekInfo,
+  resolvePeriodRange,
+} from '../src/services/workLogStore.js';
+
+describe('SSHFS mount mapping and remote collector helpers', () => {
+  it('translates R:\\, V:\\, X:\\, Y:\\, Z:\\ paths to SSH targets accurately', () => {
+    expect(
+      translateToSshMount('R:\\projectA\\src', DEFAULT_SSH_MOUNT_MAPPINGS),
+    ).toEqual({
+      sshAlias: 'kf006',
+      remotePath: '/kfstg01/workSpace/caozhx/projectA/src',
+      shellWrapper: 'sh',
+    });
+
+    expect(
+      translateToSshMount('x:/workspace/linux_workspace/demo', DEFAULT_SSH_MOUNT_MAPPINGS),
+    ).toEqual({
+      sshAlias: 'office',
+      remotePath: '/media/lawrence/GW500/workspace/linux_workspace/demo',
+      shellWrapper: 'sh',
+    });
+
+    expect(
+      translateToSshMount('V:\\team\\repo', DEFAULT_SSH_MOUNT_MAPPINGS),
+    ).toEqual({
+      sshAlias: 'ydnas1',
+      remotePath: '/ydnas1/team/repo',
+      shellWrapper: 'sh',
+    });
+
+    // Local drive should return null
+    expect(
+      translateToSshMount('D:\\workspace\\code\\demo', DEFAULT_SSH_MOUNT_MAPPINGS),
+    ).toBeNull();
+  });
+
+  it('rejects path traversal escaping remote base path', () => {
+    expect(
+      translateToSshMount('R:\\..\\etc\\passwd', DEFAULT_SSH_MOUNT_MAPPINGS),
+    ).toBeNull();
+  });
+
+  it('safely single-quotes POSIX paths and builds read-only remote collect script', () => {
+    expect(shellSingleQuote("/tmp/it's a dir")).toBe("'/tmp/it'\\''s a dir'");
+    const script = buildRemoteCollectScript(
+      '/kfstg01/workSpace/caozhx/demo',
+      '2026-12-21',
+      '2026-12-21',
+      { includeGitLogs: true, includeFileChanges: true },
+    );
+    expect(script).toContain('git log --since=');
+    expect(script).toContain('find . -maxdepth 4');
+    expect(script).toContain("'/kfstg01/workSpace/caozhx/demo'");
+  });
+});
+
+describe('Period resolution helpers', () => {
+  it('computes Monday..Sunday ISO week ranges cleanly', () => {
+    // 2026-12-21 is a Monday (2026-W52)
+    const info = getIsoWeekInfo(new Date(2026, 11, 21));
+    expect(info.startDate).toBe('2026-12-21');
+    expect(info.endDate).toBe('2026-12-27');
+
+    // Default weekly target on 2026-12-21 should be previous completed week (2026-12-14 ~ 2026-12-20)
+    const prevWeek = resolvePeriodRange('weekly', undefined, new Date(2026, 11, 21));
+    expect(prevWeek.startDate).toBe('2026-12-14');
+    expect(prevWeek.endDate).toBe('2026-12-20');
+
+    // Default monthly target in Dec 2026 should be Nov 2026
+    const prevMonth = resolvePeriodRange('monthly', undefined, new Date(2026, 11, 1));
+    expect(prevMonth.periodKey).toBe('2026-11');
+    expect(prevMonth.startDate).toBe('2026-11-01');
+    expect(prevMonth.endDate).toBe('2026-11-30');
+  });
+});
+
+describe('Worklogs, summaries, markdown sync, and scheduler', () => {
+  let ctx: RunningAppContext | null = null;
+  let tempDir: string | null = null;
+
+  afterEach(async () => {
+    if (ctx) {
+      await ctx.closeAll();
+      ctx = null;
+    }
+    if (tempDir) {
+      rmSync(tempDir, { recursive: true, force: true });
+      tempDir = null;
+    }
+  });
+
+  it('persists worklogs, computes missed pending summaries, and syncs markdown files to relative summaries dir', async () => {
+    tempDir = mkdtempSync(path.join(os.tmpdir(), 'quota-summary-test-'));
+    ctx = await createAppServer({
+      dbPath: path.join(tempDir, 'data', 'app.db'),
+      appBaseDir: tempDir,
+      autoStartPoller: false,
+    });
+
+    // Create todo + worklog
+    const todoRes = await ctx.app.inject({
+      method: 'POST',
+      url: '/api/todos',
+      payload: {
+        title: '完成远端模型推理加速实验',
+        category: 'research',
+        costTier: 'heavy',
+        workspacePath: 'R:\\exp-infer',
+      },
+    });
+    expect(todoRes.statusCode).toBe(201);
+    const todoId = todoRes.json().todo.id;
+
+    const logRes = await ctx.app.inject({
+      method: 'POST',
+      url: '/api/worklogs',
+      payload: {
+        todoId,
+        content: '已在 kf006 测完 batch=16 吞吐，较基线提升 28%',
+        logDate: '2026-12-21',
+      },
+    });
+    expect(logRes.statusCode).toBe(201);
+    const log = logRes.json().log;
+    expect(log.todoTitle).toBe('完成远端模型推理加速实验');
+
+    // Pending summaries should detect missing yesterday daily, last week, last month
+    const pendingBefore = ctx.summaryScheduler.getPendingSummaries(
+      new Date(2026, 11, 21, 9, 30),
+    );
+    expect(pendingBefore.map((p) => p.periodType)).toEqual([
+      'daily',
+      'weekly',
+      'monthly',
+    ]);
+    expect(pendingBefore[0]?.periodKey).toBe('2026-12-20');
+
+    // Dismissing yesterday daily persists in SQLite across restarts
+    const dismissRes = await ctx.app.inject({
+      method: 'POST',
+      url: '/api/summaries/pending/dismiss',
+      payload: { periodType: 'daily', periodKey: '2026-12-20' },
+    });
+    expect(dismissRes.statusCode).toBe(200);
+    const pendingAfter = ctx.summaryScheduler.getPendingSummaries(
+      new Date(2026, 11, 21, 9, 30),
+    );
+    expect(pendingAfter.some((p) => p.periodKey === '2026-12-20')).toBe(false);
+
+    // Dismissing all remaining pending summaries clears all prompts permanently
+    const dismissAllRes = await ctx.app.inject({
+      method: 'POST',
+      url: '/api/summaries/pending/dismiss',
+      payload: { all: true },
+    });
+    expect(dismissAllRes.statusCode).toBe(200);
+    expect(dismissAllRes.json().pending).toHaveLength(0);
+
+    // Re-open DB simulating app restart -> skipped summaries MUST stay skipped!
+    const reopened = await createAppServer({
+      dbPath: path.join(tempDir, 'data', 'app.db'),
+      appBaseDir: tempDir,
+      autoStartPoller: false,
+    });
+    expect(
+      reopened.summaryScheduler.getPendingSummaries(
+        new Date(2026, 11, 21, 9, 30),
+      ),
+    ).toHaveLength(0);
+    await reopened.closeAll();
+
+    // Seed a summary row directly & verify PATCH syncs relative ./summaries/daily/2026-12-21.md
+    ctx.database.db
+      .prepare(
+        `INSERT INTO work_summaries (
+          id, period_type, period_key, start_date, end_date, title, markdown, model_used, created_at, updated_at
+        ) VALUES ('sum-1', 'daily', '2026-12-21', '2026-12-21', '2026-12-21', '2026-12-21 日报', '# 初始', 'DeepSeek V4.1 Flash', '2026-12-21T15:00:00Z', '2026-12-21T15:00:00Z')`,
+      )
+      .run();
+
+    const patchRes = await ctx.app.inject({
+      method: 'PATCH',
+      url: '/api/summaries/sum-1',
+      payload: {
+        markdown: '# 2026-12-21 日报\n\n- 完成推理加速实验并核验指标',
+      },
+    });
+    expect(patchRes.statusCode).toBe(200);
+    const updated = patchRes.json().summary;
+    const expectedPath = path.join(tempDir, 'summaries', 'daily', '2026-12-21.md');
+    expect(updated.filePath).toBe(expectedPath);
+    expect(existsSync(expectedPath)).toBe(true);
+    expect(readFileSync(expectedPath, 'utf8')).toContain('完成推理加速实验');
+
+    // Deleting summary removes both DB row and synced .md file
+    const delRes = await ctx.app.inject({
+      method: 'DELETE',
+      url: '/api/summaries/sum-1',
+    });
+    expect(delRes.statusCode).toBe(200);
+    expect(existsSync(expectedPath)).toBe(false);
+  });
+});

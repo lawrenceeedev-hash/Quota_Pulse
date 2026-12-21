@@ -1,0 +1,479 @@
+export type BuiltinProviderId =
+  | 'google-ai-pro'
+  | 'openai-plus'
+  | 'opencode-go'
+  | 'vexlapi';
+
+export type ProviderKind =
+  | 'google_agy'
+  | 'openai_codex'
+  | 'opencode_go'
+  | 'sub2api'
+  | 'custom_http';
+
+export type ProviderCategory = 'official' | 'coding_plan' | 'relay' | 'custom';
+
+export type QuotaWindowKind =
+  | '5h'
+  | 'daily'
+  | 'weekly'
+  | 'monthly'
+  | 'subscription'
+  | 'balance';
+
+export type QuotaStatus = 'ok' | 'degraded' | 'error' | 'loading' | 'unconfigured';
+
+export type UrgencyTag =
+  | 'use_soon'
+  | 'plenty'
+  | 'caution'
+  | 'critical'
+  | 'exhausted'
+  | 'unknown';
+
+export interface QuotaWindow {
+  id: string;
+  group?: string;
+  label: string;
+  kind: QuotaWindowKind;
+  remainingPercent: number | null;
+  usedPercent: number | null;
+  remainingAmount?: number | null;
+  usedAmount?: number | null;
+  limitAmount?: number | null;
+  unit?: string;
+  resetsAt: string | null;
+  windowSeconds?: number | null;
+  isPrimary?: boolean;
+}
+
+export interface ProviderModelStat {
+  model: string;
+  requests?: number;
+  totalTokens?: number;
+  billedCostUsd?: number;
+}
+
+export interface DailyUsagePoint {
+  date: string;
+  requests?: number;
+  totalTokens?: number;
+  billedCostUsd?: number;
+}
+
+export interface QuotaSnapshot {
+  providerId: string;
+  name: string;
+  subtitle?: string;
+  kind: ProviderKind;
+  category: ProviderCategory;
+  websiteUrl?: string;
+  accentColor: string;
+  source: 'auto_local' | 'cc_switch' | 'custom';
+  enabled: boolean;
+  status: QuotaStatus;
+  stale: boolean;
+  urgency: UrgencyTag;
+  urgencyHint?: string;
+  windows: QuotaWindow[];
+  headline?: string;
+  planName?: string;
+  supportedModels?: string[];
+  modelStats?: ProviderModelStat[];
+  dailyUsage?: DailyUsagePoint[];
+  fetchedAt: string | null;
+  nextRefreshAt: string | null;
+  error?: string | null;
+  latencyMs?: number | null;
+}
+
+export interface CustomHttpFieldMapping {
+  remainingPath?: string;
+  usedPath?: string;
+  limitPath?: string;
+  remainingPercentPath?: string;
+  usedPercentPath?: string;
+  resetsAtPath?: string;
+  planNamePath?: string;
+  unit?: string;
+  windowLabel?: string;
+}
+
+export interface CustomProviderInput {
+  id?: string;
+  name: string;
+  subtitle?: string;
+  kind: 'sub2api' | 'opencode_go' | 'custom_http';
+  baseUrl: string;
+  endpointPath?: string;
+  apiKey?: string;
+  authHeader?: string;
+  authPrefix?: string;
+  websiteUrl?: string;
+  accentColor?: string;
+  enabled?: boolean;
+  pollIntervalSec?: number;
+  fieldMapping?: CustomHttpFieldMapping;
+}
+
+export interface CustomProviderPublic {
+  id: string;
+  name: string;
+  subtitle?: string;
+  kind: 'sub2api' | 'opencode_go' | 'custom_http';
+  baseUrl: string;
+  endpointPath?: string;
+  hasApiKey: boolean;
+  apiKeyHint?: string;
+  authHeader: string;
+  authPrefix: string;
+  websiteUrl?: string;
+  accentColor: string;
+  enabled: boolean;
+  pollIntervalSec: number;
+  fieldMapping?: CustomHttpFieldMapping;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export type TodoPriority = 'p0' | 'p1' | 'p2' | 'p3';
+/** Difficulty tier: light = 低难度, medium = 中难度, heavy = 高难度 */
+export type TodoCostTier = 'light' | 'medium' | 'heavy';
+/** Task category: writing = 材料撰写, research = 方法科研, fullstack = 前后端开发 */
+export type TodoCategory = 'writing' | 'research' | 'fullstack';
+export type TodoStatus = 'todo' | 'in_progress' | 'done';
+
+export interface ModelCatalogEntry {
+  id: string;
+  name: string;
+  providerId: string;
+  providerName: string;
+  windowGroup?: string;
+  summary: string;
+}
+
+export interface TodoItem {
+  id: string;
+  title: string;
+  notes: string;
+  status: TodoStatus;
+  priority: TodoPriority;
+  costTier: TodoCostTier;
+  category: TodoCategory;
+  assignedProviderId: string | null;
+  preferredModel: string | null;
+  workspacePath: string | null;
+  dueDate: string | null;
+  sortOrder: number;
+  createdAt: string;
+  updatedAt: string;
+  completedAt: string | null;
+}
+
+export interface CreateTodoInput {
+  title: string;
+  notes?: string;
+  priority?: TodoPriority;
+  costTier?: TodoCostTier;
+  category?: TodoCategory;
+  assignedProviderId?: string | null;
+  preferredModel?: string | null;
+  workspacePath?: string | null;
+  dueDate?: string | null;
+}
+
+export interface UpdateTodoInput {
+  title?: string;
+  notes?: string;
+  status?: TodoStatus;
+  priority?: TodoPriority;
+  costTier?: TodoCostTier;
+  category?: TodoCategory;
+  assignedProviderId?: string | null;
+  preferredModel?: string | null;
+  workspacePath?: string | null;
+  dueDate?: string | null;
+  sortOrder?: number;
+}
+
+export interface RecommendationAlternative {
+  modelId: string;
+  modelName: string;
+  providerId: string;
+  providerName: string;
+  windowGroup?: string;
+  score: number;
+  reason: string;
+}
+
+export interface TodoRecommendation {
+  todoId: string;
+  recommendedModelId: string;
+  recommendedModelName: string;
+  recommendedProviderId: string;
+  recommendedProviderName: string;
+  recommendedWindowGroup?: string;
+  score: number;
+  reason: string;
+  warning?: string | null;
+  alternatives: RecommendationAlternative[];
+}
+
+export interface ChannelLoadSummary {
+  providerId: string;
+  providerName: string;
+  accentColor: string;
+  todoCount: number;
+  inProgressCount: number;
+  heavyCount: number;
+  weightedPoints: number;
+}
+
+export interface SshMountMapping {
+  drivePrefix: string; // e.g. "R:\\" or "X:\\"
+  sshAlias: string; // e.g. "kf006", "ydnas1", "office"
+  remoteBasePath: string; // e.g. "/kfstg01/workSpace/caozhx"
+  shellWrapper?: 'sh' | 'direct';
+}
+
+export interface SummarySettings {
+  enabled: boolean;
+  outputDir: string; // relative to app root or absolute path, default "summaries"
+  dailyTriggerTime: string; // "HH:MM", default "23:50"
+  autoGenerateWeeklyOnMonday: boolean;
+  autoGenerateMonthlyOnFirst: boolean;
+  remindMissedOnStartup: boolean;
+  includeGitLogs: boolean;
+  includeFileChanges: boolean;
+  includeQuotaStats: boolean;
+  sshMountMappings: SshMountMapping[];
+}
+
+export interface AppSettings {
+  syncFromCcSwitch: boolean;
+  pollIntervalsSec: Record<string, number>;
+  warningThresholdPercent: number;
+  criticalThresholdPercent: number;
+  useSoonHours5h: number;
+  minimizeToTray: boolean;
+  compactMode: boolean;
+  summary: SummarySettings;
+}
+
+export const DEFAULT_SSH_MOUNT_MAPPINGS: SshMountMapping[] = [
+  {
+    drivePrefix: 'X:\\',
+    sshAlias: 'office',
+    remoteBasePath: '/media/lawrence/GW500',
+    shellWrapper: 'sh',
+  },
+  {
+    drivePrefix: 'Y:\\',
+    sshAlias: 'office',
+    remoteBasePath: '/media/lawrence/114514',
+    shellWrapper: 'sh',
+  },
+  {
+    drivePrefix: 'Z:\\',
+    sshAlias: 'office',
+    remoteBasePath: '/home/lawrence',
+    shellWrapper: 'sh',
+  },
+  {
+    drivePrefix: 'V:\\',
+    sshAlias: 'ydnas1',
+    remoteBasePath: '/ydnas1',
+    shellWrapper: 'sh',
+  },
+  {
+    drivePrefix: 'R:\\',
+    sshAlias: 'kf006',
+    remoteBasePath: '/kfstg01/workSpace/caozhx',
+    shellWrapper: 'sh',
+  },
+];
+
+export const DEFAULT_SUMMARY_SETTINGS: SummarySettings = {
+  enabled: true,
+  outputDir: 'summaries',
+  dailyTriggerTime: '23:50',
+  autoGenerateWeeklyOnMonday: true,
+  autoGenerateMonthlyOnFirst: true,
+  remindMissedOnStartup: true,
+  includeGitLogs: true,
+  includeFileChanges: true,
+  includeQuotaStats: true,
+  sshMountMappings: DEFAULT_SSH_MOUNT_MAPPINGS,
+};
+
+export const DEFAULT_APP_SETTINGS: AppSettings = {
+  syncFromCcSwitch: true,
+  pollIntervalsSec: {
+    'google-ai-pro': 180,
+    'openai-plus': 120,
+    'opencode-go': 120,
+    'vexlapi': 180,
+  },
+  warningThresholdPercent: 30,
+  criticalThresholdPercent: 15,
+  useSoonHours5h: 2,
+  minimizeToTray: true,
+  compactMode: false,
+  summary: DEFAULT_SUMMARY_SETTINGS,
+};
+
+export type SummaryPeriodType = 'daily' | 'weekly' | 'monthly';
+
+export type TodoEventType =
+  | 'created'
+  | 'started'
+  | 'completed'
+  | 'reopened'
+  | 'opened_vscode'
+  | 'model_assigned';
+
+export interface WorkLogEntry {
+  id: string;
+  todoId: string | null;
+  todoTitle?: string | null;
+  content: string;
+  logDate: string; // YYYY-MM-DD local date
+  createdAt: string;
+}
+
+export interface CreateWorkLogInput {
+  todoId?: string | null;
+  content: string;
+  logDate?: string;
+}
+
+export interface WorkspaceActivitySnapshot {
+  workspacePath: string;
+  accessMode: 'local' | 'ssh_remote';
+  sshAlias?: string;
+  remotePath?: string;
+  isGitRepo: boolean;
+  commits: Array<{
+    hash: string;
+    date: string;
+    subject: string;
+    statSummary?: string;
+  }>;
+  uncommittedFiles: string[];
+  modifiedFiles: string[];
+  warning?: string;
+}
+
+export interface SummaryEvidence {
+  periodType: SummaryPeriodType;
+  periodKey: string;
+  startDate: string;
+  endDate: string;
+  todoStats: {
+    completed: Array<{ title: string; category: TodoCategory; costTier: TodoCostTier }>;
+    inProgress: Array<{ title: string; category: TodoCategory; costTier: TodoCostTier }>;
+    createdCount: number;
+    vscodeOpens: number;
+  };
+  workLogs: Array<{
+    logDate: string;
+    todoTitle?: string | null;
+    content: string;
+  }>;
+  workspaces: WorkspaceActivitySnapshot[];
+  quotaSummary: Array<{
+    providerName: string;
+    model?: string;
+    requests?: number;
+    totalTokens?: number;
+    billedCostUsd?: number;
+    remainingNote?: string;
+  }>;
+  sourceSummaryKeys?: string[];
+  extraNote?: string;
+}
+
+export interface WorkSummaryRecord {
+  id: string;
+  periodType: SummaryPeriodType;
+  periodKey: string; // YYYY-MM-DD | YYYY-Www | YYYY-MM
+  startDate: string;
+  endDate: string;
+  title: string;
+  markdown: string;
+  modelUsed: string;
+  filePath: string | null;
+  evidence: SummaryEvidence | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface PendingSummaryPrompt {
+  periodType: SummaryPeriodType;
+  periodKey: string;
+  label: string;
+  reason: string;
+  startDate: string;
+  endDate: string;
+}
+
+export interface GenerateSummaryInput {
+  periodType: SummaryPeriodType;
+  periodKey?: string;
+  extraNote?: string;
+}
+
+export interface MusicLink {
+  id: string;
+  title: string;
+  url: string;
+  platform: string;
+  tag: string;
+  pinned: boolean;
+  playCount: number;
+  lastPlayedAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface CreateMusicLinkInput {
+  title?: string;
+  url: string;
+  tag?: string;
+  pinned?: boolean;
+}
+
+export interface UpdateMusicLinkInput {
+  title?: string;
+  url?: string;
+  tag?: string;
+  pinned?: boolean;
+}
+
+export interface DashboardPayload {
+  snapshots: QuotaSnapshot[];
+  todos: TodoItem[];
+  recommendations: Record<string, TodoRecommendation>;
+  channelLoads: ChannelLoadSummary[];
+  modelCatalog: ModelCatalogEntry[];
+  pendingSummaries: PendingSummaryPrompt[];
+  recentWorkLogs: WorkLogEntry[];
+  settings: AppSettings;
+  serverTime: string;
+}
+
+export interface DesktopApiBridge {
+  isElectron: boolean;
+  setAlwaysOnTop(enabled: boolean): Promise<boolean>;
+  getAlwaysOnTop(): Promise<boolean>;
+  setMiniMode(enabled: boolean): Promise<boolean>;
+  getMiniMode(): Promise<boolean>;
+  hideToTray(): Promise<void>;
+  openExternal(url: string): Promise<void>;
+  openInVscode(dirPath: string): Promise<{ ok: boolean; error?: string }>;
+  openPathInExplorer?(targetPath: string): Promise<{ ok: boolean; error?: string }>;
+  pickDirectory(defaultPath?: string): Promise<string | null>;
+  onMiniModeChanged?(cb: (enabled: boolean) => void): () => void;
+  onAlwaysOnTopChanged?(cb: (enabled: boolean) => void): () => void;
+  onNavigateTab?(cb: (tab: 'monitor' | 'summaries' | 'music') => void): () => void;
+}
