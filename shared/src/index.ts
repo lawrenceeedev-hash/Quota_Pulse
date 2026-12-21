@@ -231,8 +231,8 @@ export interface ChannelLoadSummary {
 
 export interface SshMountMapping {
   drivePrefix: string; // e.g. "R:\\" or "X:\\"
-  sshAlias: string; // e.g. "kf006", "ydnas1", "office"
-  remoteBasePath: string; // e.g. "/kfstg01/workSpace/caozhx"
+  sshAlias: string; // e.g. "dev-server"
+  remoteBasePath: string; // e.g. "/home/user/workspace"
   shellWrapper?: 'sh' | 'direct';
 }
 
@@ -260,38 +260,7 @@ export interface AppSettings {
   summary: SummarySettings;
 }
 
-export const DEFAULT_SSH_MOUNT_MAPPINGS: SshMountMapping[] = [
-  {
-    drivePrefix: 'X:\\',
-    sshAlias: 'office',
-    remoteBasePath: '/media/lawrence/GW500',
-    shellWrapper: 'sh',
-  },
-  {
-    drivePrefix: 'Y:\\',
-    sshAlias: 'office',
-    remoteBasePath: '/media/lawrence/114514',
-    shellWrapper: 'sh',
-  },
-  {
-    drivePrefix: 'Z:\\',
-    sshAlias: 'office',
-    remoteBasePath: '/home/lawrence',
-    shellWrapper: 'sh',
-  },
-  {
-    drivePrefix: 'V:\\',
-    sshAlias: 'ydnas1',
-    remoteBasePath: '/ydnas1',
-    shellWrapper: 'sh',
-  },
-  {
-    drivePrefix: 'R:\\',
-    sshAlias: 'kf006',
-    remoteBasePath: '/kfstg01/workSpace/caozhx',
-    shellWrapper: 'sh',
-  },
-];
+export const DEFAULT_SSH_MOUNT_MAPPINGS: SshMountMapping[] = [];
 
 export const DEFAULT_SUMMARY_SETTINGS: SummarySettings = {
   enabled: true,

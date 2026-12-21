@@ -533,7 +533,7 @@ export function SettingsModal({
                         onChange={(e) =>
                           updateSshMapping(idx, { sshAlias: e.target.value })
                         }
-                        placeholder="kf006"
+                        placeholder="dev-server"
                         className="h-7 rounded border border-white/[0.1] bg-[#15181f] px-2 font-mono-num text-[12px] text-white outline-none focus:border-emerald-500/50"
                       />
                       <input
@@ -544,7 +544,7 @@ export function SettingsModal({
                             remoteBasePath: e.target.value,
                           })
                         }
-                        placeholder="/kfstg01/workSpace/caozhx"
+                        placeholder="/home/user/workspace"
                         className="h-7 min-w-0 rounded border border-white/[0.1] bg-[#15181f] px-2 font-mono-num text-[12px] text-white outline-none focus:border-emerald-500/50"
                       />
                       <button

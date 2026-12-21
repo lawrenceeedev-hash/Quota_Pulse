@@ -49,7 +49,7 @@ export function shellSingleQuote(value: string): string {
 
 /**
  * Translates a Windows SSHFS path (e.g. `R:\project\sub`) to its configured
- * SSH host and POSIX absolute path (e.g. `kf006`, `/kfstg01/workSpace/caozhx/project/sub`).
+ * SSH host and POSIX absolute path (e.g. `dev-server`, `/home/user/workspace/project/sub`).
  */
 export function translateToSshMount(
   windowsPath: string,
@@ -402,7 +402,7 @@ async function collectSshRemoteWorkspace(
     endDate,
     options,
   );
-  // Wrap in `sh -c '...'` so fish (office) and csh (kf006) execute POSIX syntax reliably
+  // Wrap in `sh -c '...'` so non-POSIX login shells (e.g. fish/csh) execute POSIX syntax reliably
   const remoteCmd =
     target.shellWrapper === 'direct'
       ? innerScript

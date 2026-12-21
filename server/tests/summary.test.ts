@@ -2,7 +2,10 @@ import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { DEFAULT_SSH_MOUNT_MAPPINGS } from '@quota/shared';
+import {
+  DEFAULT_SSH_MOUNT_MAPPINGS,
+  type SshMountMapping,
+} from '@quota/shared';
 import { createAppServer, type RunningAppContext } from '../src/app.js';
 import {
   buildRemoteCollectScript,
@@ -14,55 +17,80 @@ import {
   resolvePeriodRange,
 } from '../src/services/workLogStore.js';
 
+const TEST_SSH_MOUNT_MAPPINGS: SshMountMapping[] = [
+  {
+    drivePrefix: 'X:\\',
+    sshAlias: 'dev-box',
+    remoteBasePath: '/data/projects',
+    shellWrapper: 'sh',
+  },
+  {
+    drivePrefix: 'V:\\',
+    sshAlias: 'nas-host',
+    remoteBasePath: '/mnt/nas',
+    shellWrapper: 'sh',
+  },
+  {
+    drivePrefix: 'R:\\',
+    sshAlias: 'gpu-node',
+    remoteBasePath: '/srv/workspace',
+    shellWrapper: 'sh',
+  },
+];
+
 describe('SSHFS mount mapping and remote collector helpers', () => {
-  it('translates R:\\, V:\\, X:\\, Y:\\, Z:\\ paths to SSH targets accurately', () => {
+  it('defaults DEFAULT_SSH_MOUNT_MAPPINGS to empty for clean public installs', () => {
+    expect(DEFAULT_SSH_MOUNT_MAPPINGS).toEqual([]);
+  });
+
+  it('translates mapped Windows drive paths to SSH targets accurately', () => {
     expect(
-      translateToSshMount('R:\\projectA\\src', DEFAULT_SSH_MOUNT_MAPPINGS),
+      translateToSshMount('R:\\projectA\\src', TEST_SSH_MOUNT_MAPPINGS),
     ).toEqual({
-      sshAlias: 'kf006',
-      remotePath: '/kfstg01/workSpace/caozhx/projectA/src',
+      sshAlias: 'gpu-node',
+      remotePath: '/srv/workspace/projectA/src',
       shellWrapper: 'sh',
     });
 
     expect(
-      translateToSshMount('x:/workspace/linux_workspace/demo', DEFAULT_SSH_MOUNT_MAPPINGS),
+      translateToSshMount('x:/workspace/linux_workspace/demo', TEST_SSH_MOUNT_MAPPINGS),
     ).toEqual({
-      sshAlias: 'office',
-      remotePath: '/media/lawrence/GW500/workspace/linux_workspace/demo',
+      sshAlias: 'dev-box',
+      remotePath: '/data/projects/workspace/linux_workspace/demo',
       shellWrapper: 'sh',
     });
 
     expect(
-      translateToSshMount('V:\\team\\repo', DEFAULT_SSH_MOUNT_MAPPINGS),
+      translateToSshMount('V:\\team\\repo', TEST_SSH_MOUNT_MAPPINGS),
     ).toEqual({
-      sshAlias: 'ydnas1',
-      remotePath: '/ydnas1/team/repo',
+      sshAlias: 'nas-host',
+      remotePath: '/mnt/nas/team/repo',
       shellWrapper: 'sh',
     });
 
     // Local drive should return null
     expect(
-      translateToSshMount('D:\\workspace\\code\\demo', DEFAULT_SSH_MOUNT_MAPPINGS),
+      translateToSshMount('D:\\workspace\\code\\demo', TEST_SSH_MOUNT_MAPPINGS),
     ).toBeNull();
   });
 
   it('rejects path traversal escaping remote base path', () => {
     expect(
-      translateToSshMount('R:\\..\\etc\\passwd', DEFAULT_SSH_MOUNT_MAPPINGS),
+      translateToSshMount('R:\\..\\etc\\passwd', TEST_SSH_MOUNT_MAPPINGS),
     ).toBeNull();
   });
 
   it('safely single-quotes POSIX paths and builds read-only remote collect script', () => {
     expect(shellSingleQuote("/tmp/it's a dir")).toBe("'/tmp/it'\\''s a dir'");
     const script = buildRemoteCollectScript(
-      '/kfstg01/workSpace/caozhx/demo',
+      '/srv/workspace/demo',
       '2026-12-21',
       '2026-12-21',
       { includeGitLogs: true, includeFileChanges: true },
     );
     expect(script).toContain('git log --since=');
     expect(script).toContain('find . -maxdepth 4');
-    expect(script).toContain("'/kfstg01/workSpace/caozhx/demo'");
+    expect(script).toContain("'/srv/workspace/demo'");
   });
 });
 
@@ -128,7 +156,7 @@ describe('Worklogs, summaries, markdown sync, and scheduler', () => {
       url: '/api/worklogs',
       payload: {
         todoId,
-        content: '已在 kf006 测完 batch=16 吞吐，较基线提升 28%',
+        content: '已在 gpu-node 测完 batch=16 吞吐，较基线提升 28%',
         logDate: '2026-12-21',
       },
     });

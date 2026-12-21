@@ -29,9 +29,6 @@ win:
     - target: portable
       arch:
         - x64
-    - target: msi
-      arch:
-        - x64
 
 nsis:
   oneClick: false
@@ -44,11 +41,3 @@ nsis:
 
 portable:
   artifactName: "${productName}-${version}-Portable-${arch}.${ext}"
-
-msi:
-  oneClick: false
-  perMachine: false
-  createDesktopShortcut: true
-  createStartMenuShortcut: true
-  shortcutName: QuotaPulse
-  artifactName: "${productName}-${version}-${arch}.${ext}"
