@@ -95,6 +95,8 @@ function makeTodo(
     workspacePath: null,
     dueDate: null,
     sortOrder: 10,
+    pomodoroCount: 0,
+    pomodoroMinutes: 0,
     createdAt: '2026-12-21T02:00:00.000Z',
     updatedAt: '2026-12-21T02:00:00.000Z',
     completedAt: null,

@@ -32,6 +32,8 @@ export class AppDatabase {
         workspace_path TEXT,
         due_date TEXT,
         sort_order INTEGER NOT NULL DEFAULT 0,
+        pomodoro_count INTEGER NOT NULL DEFAULT 0,
+        pomodoro_minutes INTEGER NOT NULL DEFAULT 0,
         created_at TEXT NOT NULL,
         updated_at TEXT NOT NULL,
         completed_at TEXT
@@ -143,6 +145,23 @@ export class AppDatabase {
         skipped_at TEXT NOT NULL,
         PRIMARY KEY (period_type, period_key)
       );
+
+      CREATE TABLE IF NOT EXISTS pomodoro_sessions (
+        id TEXT PRIMARY KEY,
+        todo_id TEXT,
+        todo_title TEXT,
+        mode TEXT NOT NULL,
+        duration_minutes INTEGER NOT NULL,
+        started_at TEXT NOT NULL,
+        completed_at TEXT NOT NULL,
+        session_date TEXT NOT NULL
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_pomodoro_sessions_date
+        ON pomodoro_sessions (session_date, completed_at DESC);
+
+      CREATE INDEX IF NOT EXISTS idx_pomodoro_sessions_todo
+        ON pomodoro_sessions (todo_id, completed_at DESC);
     `);
 
     // Idempotent schema migration for existing app.db files
@@ -151,6 +170,12 @@ export class AppDatabase {
       .all() as unknown as Array<{ name: string }>;
     if (!cols.some((c) => c.name === 'workspace_path')) {
       this.db.exec('ALTER TABLE todos ADD COLUMN workspace_path TEXT;');
+    }
+    if (!cols.some((c) => c.name === 'pomodoro_count')) {
+      this.db.exec('ALTER TABLE todos ADD COLUMN pomodoro_count INTEGER NOT NULL DEFAULT 0;');
+    }
+    if (!cols.some((c) => c.name === 'pomodoro_minutes')) {
+      this.db.exec('ALTER TABLE todos ADD COLUMN pomodoro_minutes INTEGER NOT NULL DEFAULT 0;');
     }
   }
 

@@ -19,6 +19,8 @@ contextBridge.exposeInMainWorld('desktopApi', {
       'dialog:pick-directory',
       typeof defaultPath === 'string' ? defaultPath : undefined,
     ),
+  showNotification: (title: string, body: string) =>
+    ipcRenderer.invoke('notification:show', String(title ?? ''), String(body ?? '')),
   onMiniModeChanged: (cb: (enabled: boolean) => void) => {
     const handler = (_e: Electron.IpcRendererEvent, enabled: boolean) => cb(Boolean(enabled));
     ipcRenderer.on('window:mini-mode-changed', handler);

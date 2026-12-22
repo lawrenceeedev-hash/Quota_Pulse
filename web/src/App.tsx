@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { AlertCircle, CheckCircle2, Info, Loader2, Sparkles, X } from 'lucide-react';
 import { useDashboard } from './hooks/useDashboard';
+import { usePomodoro } from './hooks/usePomodoro';
 import { HeaderBar } from './components/HeaderBar';
 import { QuotaBoard } from './components/QuotaBoard';
 import { TodoPanel } from './components/TodoPanel';
@@ -8,7 +9,7 @@ import { SummaryView, type SummaryFocusTarget } from './components/SummaryView';
 import { MusicView } from './components/MusicView';
 import { ProviderModal } from './components/ProviderModal';
 import { SettingsModal } from './components/SettingsModal';
-import type { MusicLink } from '@quota/shared';
+import type { MusicLink, PomodoroSettings } from '@quota/shared';
 
 export function App() {
   const {
@@ -39,6 +40,7 @@ export function App() {
     dismissAllPendingSummaries,
     generateSummaryQuick,
     deleteTodo,
+    recordPomodoroSession,
     updateSettings,
     saveCustomProvider,
     deleteCustomProvider,
@@ -78,6 +80,31 @@ export function App() {
       unsubNav?.();
     };
   }, []);
+
+  const handleAutoStartTodoForPomodoro = useCallback(
+    async (todoId: string) => {
+      await updateTodo(todoId, { status: 'in_progress' });
+    },
+    [updateTodo],
+  );
+
+  const handleUpdatePomodoroSettings = useCallback(
+    async (patch: Partial<PomodoroSettings>) => {
+      await updateSettings(
+        { pomodoro: patch as PomodoroSettings },
+        { silent: true },
+      );
+    },
+    [updateSettings],
+  );
+
+  const pomodoro = usePomodoro({
+    todos: dashboard.todos,
+    settings: dashboard.settings.pomodoro,
+    onRecordSession: recordPomodoroSession,
+    onAutoStartTodo: handleAutoStartTodoForPomodoro,
+    onToast: pushToast,
+  });
 
   const handleToggleAlwaysOnTop = useCallback(async () => {
     const bridge = window.desktopApi;
@@ -167,6 +194,7 @@ export function App() {
         activeTab={activeTab}
         pendingSummaryCount={dashboard.pendingSummaries.length}
         activeMusicLink={activeMusicLink}
+        pomodoro={pomodoro}
         onSelectTab={setActiveTab}
         onStopMusic={() => setActiveMusicLink(null)}
         onRefreshAll={() => void refreshAll()}
@@ -310,7 +338,10 @@ export function App() {
               channelLoads={dashboard.channelLoads}
               modelCatalog={dashboard.modelCatalog}
               settings={dashboard.settings}
+              pomodoro={pomodoro}
+              pomodoroToday={dashboard.pomodoroToday}
               selectedProviderFilter={selectedProviderFilter}
+              onUpdatePomodoroSettings={handleUpdatePomodoroSettings}
               onToggleProviderFilter={handleToggleProviderFilter}
               onCreateTodo={createTodo}
               onUpdateTodo={updateTodo}

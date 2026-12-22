@@ -6,14 +6,17 @@ import {
   Save,
   Server,
   Settings,
+  Timer,
   Trash2,
   X,
 } from 'lucide-react';
 import {
   DEFAULT_APP_SETTINGS,
+  DEFAULT_POMODORO_SETTINGS,
   DEFAULT_SSH_MOUNT_MAPPINGS,
   DEFAULT_SUMMARY_SETTINGS,
   type AppSettings,
+  type PomodoroSettings,
   type QuotaSnapshot,
   type SshMountMapping,
   type SummarySettings,
@@ -32,6 +35,7 @@ function cloneSettings(src: AppSettings): AppSettings {
   const summarySrc = src.summary ?? DEFAULT_SUMMARY_SETTINGS;
   const mappingsSrc =
     summarySrc.sshMountMappings ?? DEFAULT_SSH_MOUNT_MAPPINGS;
+  const pomodoroSrc = src.pomodoro ?? DEFAULT_POMODORO_SETTINGS;
   return {
     ...src,
     pollIntervalsSec: { ...src.pollIntervalsSec },
@@ -39,6 +43,10 @@ function cloneSettings(src: AppSettings): AppSettings {
       ...DEFAULT_SUMMARY_SETTINGS,
       ...summarySrc,
       sshMountMappings: mappingsSrc.map((m) => ({ ...m })),
+    },
+    pomodoro: {
+      ...DEFAULT_POMODORO_SETTINGS,
+      ...pomodoroSrc,
     },
   };
 }
@@ -83,6 +91,16 @@ export function SettingsModal({
       ...prev,
       summary: {
         ...prev.summary,
+        ...patch,
+      },
+    }));
+  };
+
+  const updatePomodoro = (patch: Partial<PomodoroSettings>) => {
+    setDraft((prev) => ({
+      ...prev,
+      pomodoro: {
+        ...prev.pomodoro,
         ...patch,
       },
     }));
@@ -159,6 +177,17 @@ export function SettingsModal({
         outputDir: draft.summary.outputDir.trim() || 'summaries',
         dailyTriggerTime: draft.summary.dailyTriggerTime || '23:50',
         sshMountMappings: cleanedMappings,
+      },
+      pomodoro: {
+        ...draft.pomodoro,
+        workMinutes: Math.max(
+          1,
+          Math.min(180, Math.round(Number(draft.pomodoro.workMinutes) || 25)),
+        ),
+        breakMinutes: Math.max(
+          1,
+          Math.min(60, Math.round(Number(draft.pomodoro.breakMinutes) || 5)),
+        ),
       },
     };
     const saved = await onSave(payload);
@@ -315,6 +344,108 @@ export function SettingsModal({
                   </div>
                 </div>
               ))}
+            </div>
+          </div>
+
+          {/* Pomodoro Preferences */}
+          <div className="space-y-3 rounded-lg border border-white/[0.08] bg-[#101319] p-3">
+            <div className="flex items-center gap-2">
+              <Timer className="h-4 w-4 text-rose-400" />
+              <div>
+                <div className="text-[12.5px] font-medium text-[#edf0f7]">
+                  番茄钟专注与休息默认配置
+                </div>
+                <p className="mt-0.5 text-[11px] text-[#7c8599]">
+                  可在任务面板的番茄钟卡片中随时快捷调节，两者实时同步（默认 25 分钟工作 / 5 分钟休息）
+                </p>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <div>
+                <label className="mb-1 block text-[11px] text-[#8b95a8]">
+                  专注工作时长（分钟，1–180）
+                </label>
+                <input
+                  type="number"
+                  min={1}
+                  max={180}
+                  value={draft.pomodoro.workMinutes}
+                  onChange={(e) =>
+                    updatePomodoro({
+                      workMinutes: Number(e.target.value) || 25,
+                    })
+                  }
+                  className="h-8 w-full rounded border border-white/[0.1] bg-[#15181f] px-2.5 font-mono-num text-[12px] text-white outline-none focus:border-rose-500/50"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-[11px] text-[#8b95a8]">
+                  休息时长（分钟，1–60）
+                </label>
+                <input
+                  type="number"
+                  min={1}
+                  max={60}
+                  value={draft.pomodoro.breakMinutes}
+                  onChange={(e) =>
+                    updatePomodoro({
+                      breakMinutes: Number(e.target.value) || 5,
+                    })
+                  }
+                  className="h-8 w-full rounded border border-white/[0.1] bg-[#15181f] px-2.5 font-mono-num text-[12px] text-white outline-none focus:border-sky-500/50"
+                />
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 gap-x-4 gap-y-2 border-t border-white/[0.06] pt-2.5 text-[12px] text-[#c7cddb] sm:grid-cols-2">
+              <label className="flex cursor-pointer items-center gap-2">
+                <input
+                  type="checkbox"
+                  checked={draft.pomodoro.soundEnabled}
+                  onChange={(e) =>
+                    updatePomodoro({ soundEnabled: e.target.checked })
+                  }
+                  className="h-3.5 w-3.5 accent-rose-500"
+                />
+                <span>计时结束播放提示音</span>
+              </label>
+
+              <label className="flex cursor-pointer items-center gap-2">
+                <input
+                  type="checkbox"
+                  checked={draft.pomodoro.desktopNotify}
+                  onChange={(e) =>
+                    updatePomodoro({ desktopNotify: e.target.checked })
+                  }
+                  className="h-3.5 w-3.5 accent-rose-500"
+                />
+                <span>计时结束发送桌面通知</span>
+              </label>
+
+              <label className="flex cursor-pointer items-center gap-2">
+                <input
+                  type="checkbox"
+                  checked={draft.pomodoro.autoStartBreak}
+                  onChange={(e) =>
+                    updatePomodoro({ autoStartBreak: e.target.checked })
+                  }
+                  className="h-3.5 w-3.5 accent-rose-500"
+                />
+                <span>工作完成后自动开始休息</span>
+              </label>
+
+              <label className="flex cursor-pointer items-center gap-2">
+                <input
+                  type="checkbox"
+                  checked={draft.pomodoro.autoStartWork}
+                  onChange={(e) =>
+                    updatePomodoro({ autoStartWork: e.target.checked })
+                  }
+                  className="h-3.5 w-3.5 accent-rose-500"
+                />
+                <span>休息结束后自动开始下一轮专注</span>
+              </label>
             </div>
           </div>
 

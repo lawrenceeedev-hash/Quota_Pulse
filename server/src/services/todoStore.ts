@@ -25,6 +25,8 @@ interface TodoRow {
   workspace_path: string | null;
   due_date: string | null;
   sort_order: number;
+  pomodoro_count: number | null;
+  pomodoro_minutes: number | null;
   created_at: string;
   updated_at: string;
   completed_at: string | null;
@@ -78,6 +80,8 @@ function mapRow(row: TodoRow): TodoItem {
     workspacePath: row.workspace_path,
     dueDate: row.due_date,
     sortOrder: row.sort_order,
+    pomodoroCount: Number(row.pomodoro_count ?? 0) || 0,
+    pomodoroMinutes: Number(row.pomodoro_minutes ?? 0) || 0,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
     completedAt: row.completed_at,

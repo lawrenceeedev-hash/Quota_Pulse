@@ -1,6 +1,7 @@
 import type {
   AppSettings,
   CreateMusicLinkInput,
+  CreatePomodoroSessionInput,
   CreateTodoInput,
   CreateWorkLogInput,
   CustomProviderInput,
@@ -9,6 +10,8 @@ import type {
   GenerateSummaryInput,
   MusicLink,
   PendingSummaryPrompt,
+  PomodoroSession,
+  PomodoroTodayStats,
   QuotaSnapshot,
   SummaryPeriodType,
   TodoItem,
@@ -294,6 +297,60 @@ export const api = {
       `/api/music/${encodeURIComponent(id)}`,
       { method: 'DELETE' },
     );
+  },
+
+  getPomodoroStats(): Promise<{
+    today: PomodoroTodayStats;
+    recentSessions: PomodoroSession[];
+  }> {
+    return requestJson<{
+      today: PomodoroTodayStats;
+      recentSessions: PomodoroSession[];
+    }>('/api/pomodoro/stats');
+  },
+
+  listPomodoroSessions(params?: {
+    todoId?: string;
+    date?: string;
+    limit?: number;
+  }): Promise<{ sessions: PomodoroSession[] }> {
+    const query = new URLSearchParams();
+    if (params?.todoId) query.set('todoId', params.todoId);
+    if (params?.date) query.set('date', params.date);
+    if (params?.limit) query.set('limit', String(params.limit));
+    const qs = query.toString();
+    return requestJson<{ sessions: PomodoroSession[] }>(
+      `/api/pomodoro/sessions${qs ? `?${qs}` : ''}`,
+    );
+  },
+
+  recordPomodoroSession(input: CreatePomodoroSessionInput): Promise<{
+    session: PomodoroSession;
+    todo: TodoItem | null;
+    today: PomodoroTodayStats;
+  }> {
+    return requestJson<{
+      session: PomodoroSession;
+      todo: TodoItem | null;
+      today: PomodoroTodayStats;
+    }>('/api/pomodoro/sessions', {
+      method: 'POST',
+      body: JSON.stringify(input),
+    });
+  },
+
+  deletePomodoroSession(id: string): Promise<{
+    ok: boolean;
+    todo: TodoItem | null;
+    today: PomodoroTodayStats;
+  }> {
+    return requestJson<{
+      ok: boolean;
+      todo: TodoItem | null;
+      today: PomodoroTodayStats;
+    }>(`/api/pomodoro/sessions/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    });
   },
 };
 

@@ -6,15 +6,19 @@ import {
   Minimize2,
   PanelLeftClose,
   PanelLeftOpen,
+  Pause,
   Pin,
   PinOff,
+  Play,
   Plus,
   RefreshCw,
   Settings,
   Square,
+  Timer,
 } from 'lucide-react';
 import type { MusicLink } from '@quota/shared';
 import type { StreamConnectionState } from '../api/client';
+import type { PomodoroController } from '../hooks/usePomodoro';
 import { formatRelativeSync } from '../lib/format';
 import { useLiveNow } from '../hooks/useLiveCountdown';
 
@@ -28,6 +32,7 @@ interface HeaderBarProps {
   activeTab: 'monitor' | 'summaries' | 'music';
   pendingSummaryCount: number;
   activeMusicLink: MusicLink | null;
+  pomodoro: PomodoroController;
   onSelectTab: (tab: 'monitor' | 'summaries' | 'music') => void;
   onStopMusic: () => void;
   onRefreshAll: () => void;
@@ -48,6 +53,7 @@ export function HeaderBar({
   activeTab,
   pendingSummaryCount,
   activeMusicLink,
+  pomodoro,
   onSelectTab,
   onStopMusic,
   onRefreshAll,
@@ -168,6 +174,61 @@ export function HeaderBar({
 
       {/* Right: Actions */}
       <div className="flex shrink-0 items-center gap-1.5">
+        {pomodoro.phase !== 'idle' && (
+          <div
+            className={`flex items-center gap-1.5 rounded-md border px-2 py-0.5 text-[11.5px] ${
+              pomodoro.phase === 'paused'
+                ? 'border-amber-500/35 bg-amber-500/12 text-amber-200'
+                : pomodoro.mode === 'work'
+                  ? 'border-rose-500/35 bg-rose-500/12 text-rose-200'
+                  : 'border-sky-500/35 bg-sky-500/12 text-sky-200'
+            }`}
+          >
+            <button
+              type="button"
+              onClick={() => {
+                if (!miniMode && activeTab !== 'monitor') {
+                  onSelectTab('monitor');
+                }
+              }}
+              title={
+                pomodoro.selectedTodo
+                  ? `${pomodoro.mode === 'work' ? '专注任务' : '休息中'}：${pomodoro.selectedTodo.title}`
+                  : pomodoro.mode === 'work'
+                    ? '自由专注中'
+                    : '休息中'
+              }
+              className="flex items-center gap-1.5 hover:text-white"
+            >
+              <Timer
+                className={`h-3 w-3 shrink-0 ${
+                  pomodoro.phase === 'running' ? 'animate-subtle-pulse' : ''
+                }`}
+              />
+              <span className="font-mono-num font-semibold">
+                {pomodoro.formattedTime}
+              </span>
+              {!miniMode && pomodoro.selectedTodo && (
+                <span className="hidden max-w-[110px] truncate text-[11px] opacity-85 xl:inline">
+                  · {pomodoro.selectedTodo.title}
+                </span>
+              )}
+            </button>
+            <button
+              type="button"
+              onClick={pomodoro.toggleStartPause}
+              aria-label={pomodoro.phase === 'running' ? '暂停番茄钟' : '继续番茄钟'}
+              title={pomodoro.phase === 'running' ? '暂停番茄钟' : '继续番茄钟'}
+              className="rounded p-0.5 opacity-80 hover:bg-white/[0.1] hover:opacity-100"
+            >
+              {pomodoro.phase === 'running' ? (
+                <Pause className="h-2.5 w-2.5" />
+              ) : (
+                <Play className="h-2.5 w-2.5 fill-current" />
+              )}
+            </button>
+          </div>
+        )}
         {!miniMode && activeMusicLink && activeTab !== 'music' && (
           <div className="flex items-center gap-1.5 rounded-md border border-sky-500/30 bg-sky-500/10 px-2 py-0.5 text-[11.5px] text-sky-200">
             <button

@@ -1,14 +1,17 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   DEFAULT_APP_SETTINGS,
+  DEFAULT_POMODORO_SETTINGS,
   DEFAULT_SUMMARY_SETTINGS,
   type AppSettings,
+  type CreatePomodoroSessionInput,
   type CreateTodoInput,
   type CreateWorkLogInput,
   type CustomProviderInput,
   type CustomProviderPublic,
   type DashboardPayload,
   type GenerateSummaryInput,
+  type PomodoroTodayStats,
   type QuotaSnapshot,
   type SummaryPeriodType,
   type TodoItem,
@@ -29,6 +32,15 @@ export interface ToastItem {
   message: string;
 }
 
+const EMPTY_POMODORO_TODAY: PomodoroTodayStats = {
+  date: '',
+  workCount: 0,
+  workMinutes: 0,
+  breakCount: 0,
+  totalWorkCount: 0,
+  totalWorkMinutes: 0,
+};
+
 const EMPTY_DASHBOARD: DashboardPayload = {
   snapshots: [],
   todos: [],
@@ -37,6 +49,7 @@ const EMPTY_DASHBOARD: DashboardPayload = {
   modelCatalog: [],
   pendingSummaries: [],
   recentWorkLogs: [],
+  pomodoroToday: EMPTY_POMODORO_TODAY,
   settings: DEFAULT_APP_SETTINGS,
   serverTime: '',
 };
@@ -46,6 +59,7 @@ function normalizeDashboard(payload: DashboardPayload): DashboardPayload {
     ...payload,
     pendingSummaries: payload.pendingSummaries ?? [],
     recentWorkLogs: payload.recentWorkLogs ?? [],
+    pomodoroToday: payload.pomodoroToday ?? EMPTY_POMODORO_TODAY,
     settings: {
       ...DEFAULT_APP_SETTINGS,
       ...payload.settings,
@@ -55,6 +69,10 @@ function normalizeDashboard(payload: DashboardPayload): DashboardPayload {
         sshMountMappings:
           payload.settings?.summary?.sshMountMappings ??
           DEFAULT_SUMMARY_SETTINGS.sshMountMappings,
+      },
+      pomodoro: {
+        ...DEFAULT_POMODORO_SETTINGS,
+        ...(payload.settings?.pomodoro ?? {}),
       },
     },
   };
@@ -210,6 +228,8 @@ export function useDashboard() {
         workspacePath: input.workspacePath ?? null,
         dueDate: input.dueDate ?? null,
         sortOrder: 0,
+        pomodoroCount: 0,
+        pomodoroMinutes: 0,
         createdAt: nowIso,
         updatedAt: nowIso,
         completedAt: null,
@@ -492,15 +512,65 @@ export function useDashboard() {
     [fetchDashboard, pushToast],
   );
 
+  const recordPomodoroSession = useCallback(
+    async (input: CreatePomodoroSessionInput): Promise<boolean> => {
+      try {
+        const res = await api.recordPomodoroSession(input);
+        setDashboard((prev) => ({
+          ...prev,
+          pomodoroToday: res.today,
+          todos: res.todo
+            ? prev.todos.map((item) =>
+                item.id === res.todo!.id ? res.todo! : item,
+              )
+            : prev.todos,
+        }));
+        void fetchDashboard(true);
+        return true;
+      } catch (err) {
+        const message = err instanceof Error ? err.message : '保存番茄钟记录失败';
+        pushToast(message, 'error');
+        return false;
+      }
+    },
+    [fetchDashboard, pushToast],
+  );
+
   const updateSettings = useCallback(
-    async (patch: Partial<AppSettings>): Promise<AppSettings | null> => {
+    async (
+      patch: Partial<AppSettings>,
+      options?: { silent?: boolean },
+    ): Promise<AppSettings | null> => {
+      let previousSettings: AppSettings | null = null;
+      setDashboard((prev) => {
+        previousSettings = prev.settings;
+        return {
+          ...prev,
+          settings: {
+            ...prev.settings,
+            ...patch,
+            summary: patch.summary
+              ? { ...prev.settings.summary, ...patch.summary }
+              : prev.settings.summary,
+            pomodoro: patch.pomodoro
+              ? { ...prev.settings.pomodoro, ...patch.pomodoro }
+              : prev.settings.pomodoro,
+          },
+        };
+      });
       try {
         const updated = await api.updateSettings(patch);
         setDashboard((prev) => ({ ...prev, settings: updated }));
         void fetchDashboard(true);
-        pushToast('设置已保存', 'success');
+        if (!options?.silent) {
+          pushToast('设置已保存', 'success');
+        }
         return updated;
       } catch (err) {
+        if (previousSettings) {
+          const rollback = previousSettings;
+          setDashboard((prev) => ({ ...prev, settings: rollback }));
+        }
         const message = err instanceof Error ? err.message : '保存设置失败';
         pushToast(message, 'error');
         return null;
@@ -598,6 +668,7 @@ export function useDashboard() {
     dismissAllPendingSummaries,
     generateSummaryQuick,
     deleteTodo,
+    recordPomodoroSession,
     updateSettings,
     saveCustomProvider,
     deleteCustomProvider,

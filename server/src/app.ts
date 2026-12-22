@@ -8,6 +8,7 @@ import fastifyStatic from '@fastify/static';
 import type {
   AppSettings,
   CreateMusicLinkInput,
+  CreatePomodoroSessionInput,
   CreateTodoInput,
   CreateWorkLogInput,
   CustomProviderInput,
@@ -19,6 +20,7 @@ import type {
 } from '@quota/shared';
 import { AppDatabase } from './db/database.js';
 import { MusicStore } from './services/musicStore.js';
+import { PomodoroStore } from './services/pomodoroStore.js';
 import { ProviderStore } from './services/providerStore.js';
 import { QuotaPoller } from './services/poller.js';
 import { buildRecommendations, MODEL_CATALOG } from './services/recommender.js';
@@ -39,6 +41,7 @@ export interface RunningAppContext {
   app: FastifyInstance;
   database: AppDatabase;
   todoStore: TodoStore;
+  pomodoroStore: PomodoroStore;
   workLogStore: WorkLogStore;
   musicStore: MusicStore;
   providerStore: ProviderStore;
@@ -61,6 +64,7 @@ export async function createAppServer(
       : path.resolve(path.dirname(dbPath), '..'));
   const database = new AppDatabase(dbPath);
   const todoStore = new TodoStore(database);
+  const pomodoroStore = new PomodoroStore(database, todoStore);
   const workLogStore = new WorkLogStore(database);
   const musicStore = new MusicStore(database);
   const providerStore = new ProviderStore(database);
@@ -137,6 +141,7 @@ export async function createAppServer(
       modelCatalog: MODEL_CATALOG,
       pendingSummaries: summaryScheduler.getPendingSummaries(),
       recentWorkLogs: workLogStore.listWorkLogs({ limit: 40 }),
+      pomodoroToday: pomodoroStore.getTodayStats(),
       settings,
       serverTime: new Date().toISOString(),
     };
@@ -622,15 +627,79 @@ export async function createAppServer(
     },
   );
 
+  // Pomodoro sessions & stats
+  app.get('/api/pomodoro/stats', async () => ({
+    today: pomodoroStore.getTodayStats(),
+    recentSessions: pomodoroStore.listSessions({ limit: 30 }),
+  }));
+
+  app.get<{
+    Querystring: { todoId?: string; date?: string; limit?: string };
+  }>('/api/pomodoro/sessions', async (request) => {
+    const sessions = pomodoroStore.listSessions({
+      todoId: request.query.todoId,
+      date: request.query.date,
+      limit: request.query.limit ? Number(request.query.limit) : undefined,
+    });
+    return { sessions };
+  });
+
+  app.post<{ Body: CreatePomodoroSessionInput }>(
+    '/api/pomodoro/sessions',
+    async (request, reply) => {
+      try {
+        const result = pomodoroStore.recordSession(request.body);
+        if (result.session.mode === 'work') {
+          workLogStore.recordTodoEvent(
+            result.session.todoId,
+            result.session.todoTitle ?? '自由专注',
+            'pomodoro_completed',
+            { durationMinutes: result.session.durationMinutes },
+          );
+        }
+        broadcastDashboard();
+        reply.code(201);
+        return result;
+      } catch (err) {
+        reply.code(400);
+        return {
+          error: err instanceof Error ? err.message : '记录番茄钟失败',
+        };
+      }
+    },
+  );
+
+  app.delete<{ Params: { id: string } }>(
+    '/api/pomodoro/sessions/:id',
+    async (request, reply) => {
+      const result = pomodoroStore.deleteSession(request.params.id);
+      if (!result.ok) {
+        reply.code(404);
+        return { error: '番茄钟记录不存在' };
+      }
+      broadcastDashboard();
+      return result;
+    },
+  );
+
   // Settings
   app.get('/api/settings', async () => providerStore.getSettings());
 
   app.patch<{ Body: Partial<AppSettings> }>(
     '/api/settings',
     async (request) => {
-      const settings = providerStore.updateSettings(request.body ?? {});
-      poller.reloadAdapters();
-      void poller.refreshAll().catch(() => {});
+      const body = request.body ?? {};
+      const settings = providerStore.updateSettings(body);
+      const affectsQuotas =
+        body.syncFromCcSwitch !== undefined ||
+        body.pollIntervalsSec !== undefined ||
+        body.warningThresholdPercent !== undefined ||
+        body.criticalThresholdPercent !== undefined ||
+        body.useSoonHours5h !== undefined;
+      if (affectsQuotas) {
+        poller.reloadAdapters();
+        void poller.refreshAll().catch(() => {});
+      }
       broadcastDashboard();
       return settings;
     },
@@ -679,6 +748,7 @@ export async function createAppServer(
     app,
     database,
     todoStore,
+    pomodoroStore,
     workLogStore,
     musicStore,
     providerStore,

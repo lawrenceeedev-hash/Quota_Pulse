@@ -11,10 +11,13 @@ import {
   Code2,
   CornerDownLeft,
   Disc,
+  Flame,
   FolderOpen,
   MessageSquarePlus,
+  Pause,
   Pencil,
   Sparkles,
+  Timer,
   Trash2,
   Unlock,
   X,
@@ -54,6 +57,11 @@ interface TodoItemRowProps {
   modelCatalog: ModelCatalogEntry[];
   modelsById: Map<string, ModelCatalogEntry>;
   settings: AppSettings;
+  isPomodoroSelected: boolean;
+  isPomodoroRunning: boolean;
+  isPomodoroPaused: boolean;
+  pomodoroRemainingLabel?: string;
+  onStartPomodoro: (todo: TodoItem) => void;
   onCycleStatus: (todo: TodoItem) => void;
   onUpdate: (id: string, patch: UpdateTodoInput) => Promise<TodoItem | null>;
   onAdoptRecommendation: (
@@ -76,6 +84,11 @@ export function TodoItemRow({
   modelCatalog,
   modelsById,
   settings,
+  isPomodoroSelected,
+  isPomodoroRunning,
+  isPomodoroPaused,
+  pomodoroRemainingLabel,
+  onStartPomodoro,
   onCycleStatus,
   onUpdate,
   onAdoptRecommendation,
@@ -349,7 +362,15 @@ export function TodoItemRow({
     <div
       className={`group surface-card rounded-xl px-3 py-2.5 ${
         isDone ? 'opacity-60' : ''
-      } ${todo.status === 'in_progress' ? 'border-sky-500/25' : ''}`}
+      } ${
+        isPomodoroRunning
+          ? 'border-rose-500/45 bg-[#17161d]'
+          : isPomodoroPaused
+            ? 'border-amber-500/35'
+            : todo.status === 'in_progress'
+              ? 'border-sky-500/25'
+              : ''
+      }`}
     >
       <div className="flex items-start gap-2.5">
         <button
@@ -398,8 +419,52 @@ export function TodoItemRow({
               )}
             </div>
 
-            {/* Actions: Progress note + VS Code button + hover edit/delete */}
+            {/* Actions: Pomodoro + Progress note + VS Code button + hover edit/delete */}
             <div className="flex shrink-0 items-center gap-1">
+              {!isDone && (
+                <button
+                  type="button"
+                  onClick={() => onStartPomodoro(todo)}
+                  title={
+                    isPomodoroRunning
+                      ? '正在为该任务专注计时（点击暂停）'
+                      : isPomodoroPaused
+                        ? '番茄钟已暂停（点击继续）'
+                        : '选中该任务并立即开始番茄钟'
+                  }
+                  className={`inline-flex h-6 items-center gap-1 rounded-md border px-2 text-[11.5px] font-medium transition ${
+                    isPomodoroRunning
+                      ? 'border-rose-400/50 bg-rose-500/20 text-rose-200 hover:bg-rose-500/30'
+                      : isPomodoroPaused
+                        ? 'border-amber-400/45 bg-amber-500/15 text-amber-200 hover:bg-amber-500/25'
+                        : isPomodoroSelected
+                          ? 'border-rose-500/35 bg-rose-500/12 text-rose-200 hover:bg-rose-500/22'
+                          : 'border-white/[0.08] bg-[#101319] text-[#8b95a8] hover:border-rose-500/40 hover:bg-rose-500/12 hover:text-rose-200'
+                  }`}
+                >
+                  {isPomodoroRunning ? (
+                    <>
+                      <Pause className="h-3 w-3 shrink-0 text-rose-300" />
+                      <span className="font-mono-num">
+                        {pomodoroRemainingLabel}
+                      </span>
+                    </>
+                  ) : isPomodoroPaused ? (
+                    <>
+                      <Timer className="h-3 w-3 shrink-0 text-amber-300" />
+                      <span className="font-mono-num">
+                        {pomodoroRemainingLabel}
+                      </span>
+                    </>
+                  ) : (
+                    <>
+                      <Timer className="h-3.5 w-3.5 shrink-0" />
+                      <span>番茄</span>
+                    </>
+                  )}
+                </button>
+              )}
+
               <button
                 type="button"
                 onClick={() => setShowWorkLogs((v) => !v)}
@@ -473,6 +538,20 @@ export function TodoItemRow({
             >
               {costMeta.label}
             </span>
+            {todo.pomodoroCount > 0 && (
+              <span
+                title={`该任务已使用 ${todo.pomodoroCount} 个番茄钟，累计专注 ${todo.pomodoroMinutes} 分钟`}
+                className="inline-flex items-center gap-1 rounded border border-rose-500/30 bg-rose-500/12 px-1.5 py-[1px] font-mono-num font-medium text-rose-300"
+              >
+                <Flame className="h-3 w-3 shrink-0 text-rose-400" />
+                <span>{todo.pomodoroCount} 番茄</span>
+                {todo.pomodoroMinutes > 0 && (
+                  <span className="text-rose-300/75">
+                    · {todo.pomodoroMinutes}m
+                  </span>
+                )}
+              </span>
+            )}
             {todo.workspacePath && (
               <span
                 title={todo.workspacePath}

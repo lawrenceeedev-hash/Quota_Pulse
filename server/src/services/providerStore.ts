@@ -1,12 +1,14 @@
 import { randomUUID } from 'node:crypto';
 import {
   DEFAULT_APP_SETTINGS,
+  DEFAULT_POMODORO_SETTINGS,
   DEFAULT_SSH_MOUNT_MAPPINGS,
   DEFAULT_SUMMARY_SETTINGS,
   type AppSettings,
   type CustomHttpFieldMapping,
   type CustomProviderInput,
   type CustomProviderPublic,
+  type PomodoroSettings,
   type SshMountMapping,
   type SummarySettings,
 } from '@quota/shared';
@@ -318,6 +320,7 @@ export class ProviderStore {
           ...DEFAULT_SUMMARY_SETTINGS,
           sshMountMappings: DEFAULT_SSH_MOUNT_MAPPINGS.map((m) => ({ ...m })),
         },
+        pomodoro: { ...DEFAULT_POMODORO_SETTINGS },
       };
     }
     try {
@@ -330,6 +333,7 @@ export class ProviderStore {
           ...(parsed.pollIntervalsSec ?? {}),
         },
         summary: normalizeSummarySettings(parsed.summary),
+        pomodoro: normalizePomodoroSettings(parsed.pomodoro),
       };
     } catch {
       return {
@@ -339,6 +343,7 @@ export class ProviderStore {
           ...DEFAULT_SUMMARY_SETTINGS,
           sshMountMappings: DEFAULT_SSH_MOUNT_MAPPINGS.map((m) => ({ ...m })),
         },
+        pomodoro: { ...DEFAULT_POMODORO_SETTINGS },
       };
     }
   }
@@ -361,6 +366,12 @@ export class ProviderStore {
           ...patch.summary,
         })
       : current.summary;
+    const nextPomodoro = patch.pomodoro
+      ? normalizePomodoroSettings({
+          ...current.pomodoro,
+          ...patch.pomodoro,
+        })
+      : current.pomodoro;
     const next: AppSettings = {
       syncFromCcSwitch: patch.syncFromCcSwitch ?? current.syncFromCcSwitch,
       pollIntervalsSec: mergedIntervals,
@@ -382,6 +393,7 @@ export class ProviderStore {
       minimizeToTray: patch.minimizeToTray ?? current.minimizeToTray,
       compactMode: patch.compactMode ?? current.compactMode,
       summary: nextSummary,
+      pomodoro: nextPomodoro,
     };
 
     const now = new Date().toISOString();
@@ -461,6 +473,31 @@ function normalizeSummarySettings(
       input?.sshMountMappings !== undefined
         ? sanitizeSshMappings(input.sshMountMappings)
         : DEFAULT_SSH_MOUNT_MAPPINGS.map((m) => ({ ...m })),
+  };
+}
+
+function normalizePomodoroSettings(
+  input?: Partial<PomodoroSettings>,
+): PomodoroSettings {
+  const workNum = Number(input?.workMinutes);
+  const breakNum = Number(input?.breakMinutes);
+  const workRaw = Number.isFinite(workNum)
+    ? workNum
+    : DEFAULT_POMODORO_SETTINGS.workMinutes;
+  const breakRaw = Number.isFinite(breakNum)
+    ? breakNum
+    : DEFAULT_POMODORO_SETTINGS.breakMinutes;
+  return {
+    workMinutes: Math.round(clampNum(workRaw, 1, 180)),
+    breakMinutes: Math.round(clampNum(breakRaw, 1, 60)),
+    autoStartBreak:
+      input?.autoStartBreak ?? DEFAULT_POMODORO_SETTINGS.autoStartBreak,
+    autoStartWork:
+      input?.autoStartWork ?? DEFAULT_POMODORO_SETTINGS.autoStartWork,
+    soundEnabled:
+      input?.soundEnabled ?? DEFAULT_POMODORO_SETTINGS.soundEnabled,
+    desktopNotify:
+      input?.desktopNotify ?? DEFAULT_POMODORO_SETTINGS.desktopNotify,
   };
 }
 

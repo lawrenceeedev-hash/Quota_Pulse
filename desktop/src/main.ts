@@ -277,6 +277,7 @@ function createMainWindow(): void {
       nodeIntegration: false,
       sandbox: true,
       webviewTag: true,
+      backgroundThrottling: false,
     },
   });
 
@@ -437,6 +438,31 @@ function registerIpc(): void {
         return null;
       }
       return result.filePaths[0] ?? null;
+    },
+  );
+  ipcMain.handle(
+    'notification:show',
+    (event, title: string, body: string) => {
+      assertAuthorizedIpc(event);
+      if (!Notification.isSupported() || process.env.QUOTA_SMOKE_TEST === '1') {
+        return false;
+      }
+      const safeTitle = String(title ?? '').trim().slice(0, 100);
+      const safeBody = String(body ?? '').trim().slice(0, 300);
+      if (!safeTitle) return false;
+      const n = new Notification({
+        title: safeTitle,
+        body: safeBody,
+      });
+      n.on('click', () => {
+        if (!mainWindow) createMainWindow();
+        mainWindow?.show();
+        if (mainWindow?.isMinimized()) mainWindow.restore();
+        mainWindow?.focus();
+        mainWindow?.webContents.send('window:navigate-tab', 'monitor');
+      });
+      n.show();
+      return true;
     },
   );
 }

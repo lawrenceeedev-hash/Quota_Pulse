@@ -165,6 +165,8 @@ export interface TodoItem {
   workspacePath: string | null;
   dueDate: string | null;
   sortOrder: number;
+  pomodoroCount: number;
+  pomodoroMinutes: number;
   createdAt: string;
   updatedAt: string;
   completedAt: string | null;
@@ -249,6 +251,45 @@ export interface SummarySettings {
   sshMountMappings: SshMountMapping[];
 }
 
+export type PomodoroMode = 'work' | 'break';
+
+export interface PomodoroSettings {
+  workMinutes: number; // 1..180, default 25
+  breakMinutes: number; // 1..60, default 5
+  autoStartBreak: boolean;
+  autoStartWork: boolean;
+  soundEnabled: boolean;
+  desktopNotify: boolean;
+}
+
+export interface PomodoroSession {
+  id: string;
+  todoId: string | null;
+  todoTitle: string | null;
+  mode: PomodoroMode;
+  durationMinutes: number;
+  startedAt: string;
+  completedAt: string;
+  sessionDate: string; // YYYY-MM-DD local date
+}
+
+export interface CreatePomodoroSessionInput {
+  todoId?: string | null;
+  mode: PomodoroMode;
+  durationMinutes: number;
+  startedAt?: string;
+  completedAt?: string;
+}
+
+export interface PomodoroTodayStats {
+  date: string;
+  workCount: number;
+  workMinutes: number;
+  breakCount: number;
+  totalWorkCount: number;
+  totalWorkMinutes: number;
+}
+
 export interface AppSettings {
   syncFromCcSwitch: boolean;
   pollIntervalsSec: Record<string, number>;
@@ -258,6 +299,7 @@ export interface AppSettings {
   minimizeToTray: boolean;
   compactMode: boolean;
   summary: SummarySettings;
+  pomodoro: PomodoroSettings;
 }
 
 export const DEFAULT_SSH_MOUNT_MAPPINGS: SshMountMapping[] = [];
@@ -275,6 +317,15 @@ export const DEFAULT_SUMMARY_SETTINGS: SummarySettings = {
   sshMountMappings: DEFAULT_SSH_MOUNT_MAPPINGS,
 };
 
+export const DEFAULT_POMODORO_SETTINGS: PomodoroSettings = {
+  workMinutes: 25,
+  breakMinutes: 5,
+  autoStartBreak: false,
+  autoStartWork: false,
+  soundEnabled: true,
+  desktopNotify: true,
+};
+
 export const DEFAULT_APP_SETTINGS: AppSettings = {
   syncFromCcSwitch: true,
   pollIntervalsSec: {
@@ -289,6 +340,7 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   minimizeToTray: true,
   compactMode: false,
   summary: DEFAULT_SUMMARY_SETTINGS,
+  pomodoro: DEFAULT_POMODORO_SETTINGS,
 };
 
 export type SummaryPeriodType = 'daily' | 'weekly' | 'monthly';
@@ -299,7 +351,8 @@ export type TodoEventType =
   | 'completed'
   | 'reopened'
   | 'opened_vscode'
-  | 'model_assigned';
+  | 'model_assigned'
+  | 'pomodoro_completed';
 
 export interface WorkLogEntry {
   id: string;
@@ -427,6 +480,7 @@ export interface DashboardPayload {
   modelCatalog: ModelCatalogEntry[];
   pendingSummaries: PendingSummaryPrompt[];
   recentWorkLogs: WorkLogEntry[];
+  pomodoroToday: PomodoroTodayStats;
   settings: AppSettings;
   serverTime: string;
 }
@@ -442,6 +496,7 @@ export interface DesktopApiBridge {
   openInVscode(dirPath: string): Promise<{ ok: boolean; error?: string }>;
   openPathInExplorer?(targetPath: string): Promise<{ ok: boolean; error?: string }>;
   pickDirectory(defaultPath?: string): Promise<string | null>;
+  showNotification?(title: string, body: string): Promise<boolean>;
   onMiniModeChanged?(cb: (enabled: boolean) => void): () => void;
   onAlwaysOnTopChanged?(cb: (enabled: boolean) => void): () => void;
   onNavigateTab?(cb: (tab: 'monitor' | 'summaries' | 'music') => void): () => void;

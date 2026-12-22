@@ -14,6 +14,8 @@ import type {
   CreateTodoInput,
   CreateWorkLogInput,
   ModelCatalogEntry,
+  PomodoroSettings,
+  PomodoroTodayStats,
   QuotaSnapshot,
   TodoCategory,
   TodoCostTier,
@@ -23,12 +25,14 @@ import type {
   UpdateTodoInput,
   WorkLogEntry,
 } from '@quota/shared';
+import type { PomodoroController } from '../hooks/usePomodoro';
 import {
   TODO_CATEGORY_LABELS,
   formatPercent,
   getPercentTextClass,
   getWeeklyAndFiveHourWindows,
 } from '../lib/format';
+import { PomodoroPanel } from './PomodoroPanel';
 import { TodoItemRow } from './TodoItemRow';
 
 type TodoFilterTab = 'active' | 'all' | 'done';
@@ -41,7 +45,10 @@ interface TodoPanelProps {
   channelLoads: ChannelLoadSummary[];
   modelCatalog: ModelCatalogEntry[];
   settings: AppSettings;
+  pomodoro: PomodoroController;
+  pomodoroToday: PomodoroTodayStats;
   selectedProviderFilter: string | null;
+  onUpdatePomodoroSettings: (patch: Partial<PomodoroSettings>) => Promise<void>;
   onToggleProviderFilter: (providerId: string) => void;
   onCreateTodo: (input: CreateTodoInput) => Promise<TodoItem | null>;
   onUpdateTodo: (id: string, patch: UpdateTodoInput) => Promise<TodoItem | null>;
@@ -66,7 +73,10 @@ export function TodoPanel({
   channelLoads,
   modelCatalog,
   settings,
+  pomodoro,
+  pomodoroToday,
   selectedProviderFilter,
+  onUpdatePomodoroSettings,
   onToggleProviderFilter,
   onCreateTodo,
   onUpdateTodo,
@@ -345,6 +355,15 @@ export function TodoPanel({
         </div>
       )}
 
+      {/* Pomodoro Timer linked with Todo List */}
+      <PomodoroPanel
+        pomodoro={pomodoro}
+        todos={todos}
+        settings={settings.pomodoro}
+        todayStats={pomodoroToday}
+        onUpdatePomodoroSettings={onUpdatePomodoroSettings}
+      />
+
       {/* Quick-add bar */}
       <form
         onSubmit={handleQuickAdd}
@@ -570,25 +589,42 @@ export function TodoPanel({
             </p>
           </div>
         ) : (
-          filteredTodos.map((todo) => (
-            <TodoItemRow
-              key={todo.id}
-              todo={todo}
-              recommendation={recommendations[todo.id]}
-              workLogs={workLogsByTodoId.get(todo.id) ?? []}
-              snapshotsById={snapshotsById}
-              modelCatalog={modelCatalog}
-              modelsById={modelsById}
-              settings={settings}
-              onCycleStatus={onCycleTodoStatus}
-              onUpdate={onUpdateTodo}
-              onAdoptRecommendation={onAdoptRecommendation}
-              onOpenInVscode={onOpenInVscode}
-              onDelete={onDeleteTodo}
-              onAddWorkLog={onAddWorkLog}
-              onDeleteWorkLog={onDeleteWorkLog}
-            />
-          ))
+          filteredTodos.map((todo) => {
+            const isSelected = pomodoro.selectedTodoId === todo.id;
+            const isWorkMode = pomodoro.mode === 'work';
+            const isRunningForThis =
+              isSelected && isWorkMode && pomodoro.phase === 'running';
+            const isPausedForThis =
+              isSelected && isWorkMode && pomodoro.phase === 'paused';
+            return (
+              <TodoItemRow
+                key={todo.id}
+                todo={todo}
+                recommendation={recommendations[todo.id]}
+                workLogs={workLogsByTodoId.get(todo.id) ?? []}
+                snapshotsById={snapshotsById}
+                modelCatalog={modelCatalog}
+                modelsById={modelsById}
+                settings={settings}
+                isPomodoroSelected={isSelected}
+                isPomodoroRunning={isRunningForThis}
+                isPomodoroPaused={isPausedForThis}
+                pomodoroRemainingLabel={
+                  isRunningForThis || isPausedForThis
+                    ? pomodoro.formattedTime
+                    : undefined
+                }
+                onStartPomodoro={pomodoro.startForTodo}
+                onCycleStatus={onCycleTodoStatus}
+                onUpdate={onUpdateTodo}
+                onAdoptRecommendation={onAdoptRecommendation}
+                onOpenInVscode={onOpenInVscode}
+                onDelete={onDeleteTodo}
+                onAddWorkLog={onAddWorkLog}
+                onDeleteWorkLog={onDeleteWorkLog}
+              />
+            );
+          })
         )}
       </div>
     </section>
