@@ -8,8 +8,10 @@ import {
   Settings,
   Timer,
   Trash2,
+  Volume2,
   X,
 } from 'lucide-react';
+import { playPomodoroChime } from '../lib/pomodoroSound';
 import {
   DEFAULT_APP_SETTINGS,
   DEFAULT_POMODORO_SETTINGS,
@@ -399,17 +401,35 @@ export function SettingsModal({
             </div>
 
             <div className="grid grid-cols-1 gap-x-4 gap-y-2 border-t border-white/[0.06] pt-2.5 text-[12px] text-[#c7cddb] sm:grid-cols-2">
-              <label className="flex cursor-pointer items-center gap-2">
-                <input
-                  type="checkbox"
-                  checked={draft.pomodoro.soundEnabled}
-                  onChange={(e) =>
-                    updatePomodoro({ soundEnabled: e.target.checked })
-                  }
-                  className="h-3.5 w-3.5 accent-rose-500"
-                />
-                <span>计时结束播放提示音</span>
-              </label>
+              <div className="flex flex-wrap items-center gap-2">
+                <label className="flex cursor-pointer items-center gap-2">
+                  <input
+                    type="checkbox"
+                    checked={draft.pomodoro.soundEnabled}
+                    onChange={(e) =>
+                      updatePomodoro({ soundEnabled: e.target.checked })
+                    }
+                    className="h-3.5 w-3.5 accent-rose-500"
+                  />
+                  <span>计时结束播放定制提示音</span>
+                </label>
+                <button
+                  type="button"
+                  onClick={() => playPomodoroChime('work_done')}
+                  className="inline-flex items-center gap-1 rounded border border-white/[0.1] bg-[#15181f] px-1.5 py-0.5 text-[10.5px] text-[#98a2b3] hover:border-rose-500/40 hover:text-rose-200"
+                >
+                  <Volume2 className="h-3 w-3" />
+                  工作
+                </button>
+                <button
+                  type="button"
+                  onClick={() => playPomodoroChime('break_done')}
+                  className="inline-flex items-center gap-1 rounded border border-white/[0.1] bg-[#15181f] px-1.5 py-0.5 text-[10.5px] text-[#98a2b3] hover:border-sky-500/40 hover:text-sky-200"
+                >
+                  <Volume2 className="h-3 w-3" />
+                  休息
+                </button>
+              </div>
 
               <label className="flex cursor-pointer items-center gap-2">
                 <input

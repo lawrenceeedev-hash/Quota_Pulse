@@ -19,18 +19,12 @@ import {
 } from 'lucide-react';
 import type {
   CreateWorkLogInput,
-  TodoCategory,
-  TodoCostTier,
   TodoItem,
-  TodoPriority,
   TodoStatus,
   UpdateTodoInput,
   WorkLogEntry,
 } from '@quota/shared';
 import {
-  TODO_CATEGORY_LABELS,
-  TODO_COST_META,
-  TODO_PRIORITY_META,
   TODO_STATUS_LABELS,
   formatDueDate,
   formatLocalDateTime,
@@ -83,9 +77,6 @@ export function TodoItemRow({
   const [editTitle, setEditTitle] = useState(todo.title);
   const [editNotes, setEditNotes] = useState(todo.notes);
   const [editStatus, setEditStatus] = useState<TodoStatus>(todo.status);
-  const [editPriority, setEditPriority] = useState<TodoPriority>(todo.priority);
-  const [editCostTier, setEditCostTier] = useState<TodoCostTier>(todo.costTier);
-  const [editCategory, setEditCategory] = useState<TodoCategory>(todo.category);
   const [editWorkspacePath, setEditWorkspacePath] = useState<string>(
     todo.workspacePath ?? '',
   );
@@ -94,8 +85,6 @@ export function TodoItemRow({
 
   const isElectron = Boolean(window.desktopApi?.isElectron);
 
-  const priorityMeta = TODO_PRIORITY_META[todo.priority];
-  const costMeta = TODO_COST_META[todo.costTier];
   const dueInfo = formatDueDate(todo.dueDate);
   const isDone = todo.status === 'done';
 
@@ -103,9 +92,6 @@ export function TodoItemRow({
     setEditTitle(todo.title);
     setEditNotes(todo.notes);
     setEditStatus(todo.status);
-    setEditPriority(todo.priority);
-    setEditCostTier(todo.costTier);
-    setEditCategory(todo.category);
     setEditWorkspacePath(todo.workspacePath ?? '');
     setEditDueDate(todo.dueDate ?? '');
     setEditing(true);
@@ -147,9 +133,6 @@ export function TodoItemRow({
       title: trimmed,
       notes: editNotes.trim(),
       status: editStatus,
-      priority: editPriority,
-      costTier: editCostTier,
-      category: editCategory,
       workspacePath: editWorkspacePath.trim() || null,
       dueDate: editDueDate || null,
     });
@@ -267,69 +250,36 @@ export function TodoItemRow({
           )}
         </div>
 
-        <div className="flex flex-wrap items-center gap-1.5 text-[12px]">
-          <select
-            value={editPriority}
-            onChange={(e) => setEditPriority(e.target.value as TodoPriority)}
-            aria-label="优先级"
-            className="h-7 rounded-md border border-white/[0.09] bg-[#101319] px-2 text-[#d4d9e5] outline-none"
-          >
-            <option value="p0">P0 紧急</option>
-            <option value="p1">P1 高优</option>
-            <option value="p2">P2 常规</option>
-            <option value="p3">P3 低优</option>
-          </select>
+        <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+          <div className="flex items-center gap-1.5 text-[12px]">
+            <Calendar className="h-3.5 w-3.5 text-[#667085]" />
+            <input
+              type="date"
+              value={editDueDate}
+              onChange={(e) => setEditDueDate(e.target.value)}
+              aria-label="截止日期"
+              className="h-7 rounded-md border border-white/[0.09] bg-[#101319] px-2 font-mono-num text-[#d4d9e5] outline-none"
+            />
+          </div>
 
-          <select
-            value={editCategory}
-            onChange={(e) => setEditCategory(e.target.value as TodoCategory)}
-            aria-label="任务类型"
-            className="h-7 rounded-md border border-white/[0.09] bg-[#101319] px-2 text-[#d4d9e5] outline-none"
-          >
-            {(Object.keys(TODO_CATEGORY_LABELS) as TodoCategory[]).map((cat) => (
-              <option key={cat} value={cat}>
-                {TODO_CATEGORY_LABELS[cat]}
-              </option>
-            ))}
-          </select>
-
-          <select
-            value={editCostTier}
-            onChange={(e) => setEditCostTier(e.target.value as TodoCostTier)}
-            aria-label="任务难度"
-            className="h-7 rounded-md border border-white/[0.09] bg-[#101319] px-2 text-[#d4d9e5] outline-none"
-          >
-            <option value="light">低难度</option>
-            <option value="medium">中难度</option>
-            <option value="heavy">高难度</option>
-          </select>
-
-          <input
-            type="date"
-            value={editDueDate}
-            onChange={(e) => setEditDueDate(e.target.value)}
-            aria-label="截止日期"
-            className="h-7 rounded-md border border-white/[0.09] bg-[#101319] px-2 font-mono-num text-[#d4d9e5] outline-none"
-          />
-        </div>
-
-        <div className="flex items-center justify-end gap-1.5 pt-1">
-          <button
-            type="button"
-            onClick={() => setEditing(false)}
-            className="inline-flex h-7 items-center gap-1 rounded-md border border-white/[0.09] px-2.5 text-[12px] text-[#98a2b3] hover:bg-white/[0.05] hover:text-white"
-          >
-            <X className="h-3.5 w-3.5" />
-            取消
-          </button>
-          <button
-            type="submit"
-            disabled={saving || !editTitle.trim()}
-            className="inline-flex h-7 items-center gap-1 rounded-md bg-emerald-500/90 px-2.5 text-[12px] font-medium text-[#08130d] hover:bg-emerald-400 disabled:opacity-50"
-          >
-            <Check className="h-3.5 w-3.5" />
-            {saving ? '保存中…' : '保存修改'}
-          </button>
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => setEditing(false)}
+              className="inline-flex h-7 items-center gap-1 rounded-md border border-white/[0.09] px-2.5 text-[12px] text-[#98a2b3] hover:bg-white/[0.05] hover:text-white"
+            >
+              <X className="h-3.5 w-3.5" />
+              取消
+            </button>
+            <button
+              type="submit"
+              disabled={saving || !editTitle.trim()}
+              className="inline-flex h-7 items-center gap-1 rounded-md bg-emerald-500/90 px-2.5 text-[12px] font-medium text-[#08130d] hover:bg-emerald-400 disabled:opacity-50"
+            >
+              <Check className="h-3.5 w-3.5" />
+              {saving ? '保存中…' : '保存修改'}
+            </button>
+          </div>
         </div>
       </form>
     );
@@ -370,10 +320,6 @@ export function TodoItemRow({
           <div className="flex flex-wrap items-start justify-between gap-2">
             <div className="min-w-0 flex-1">
               <div className="flex flex-wrap items-center gap-1.5">
-                <span
-                  className={`h-1.5 w-1.5 shrink-0 rounded-full ${priorityMeta.dotClass}`}
-                  title={`优先级 ${priorityMeta.label}`}
-                />
                 <span
                   onDoubleClick={startEditing}
                   title="双击或点击右侧「编辑」修改任务"
@@ -478,7 +424,7 @@ export function TodoItemRow({
               <button
                 type="button"
                 onClick={startEditing}
-                title="编辑任务（标题、状态、工作目录、优先级、备注等）"
+                title="编辑任务（标题、状态、工作目录、截止日期、备注）"
                 className="inline-flex h-6 items-center gap-1 rounded-md border border-white/[0.08] bg-[#101319] px-2 text-[11.5px] font-medium text-[#98a2b3] transition hover:border-white/[0.2] hover:bg-white/[0.06] hover:text-white"
               >
                 <Pencil className="h-3 w-3" />
@@ -497,7 +443,7 @@ export function TodoItemRow({
             </div>
           </div>
 
-          {/* Metadata pills row: Quick status selector, Priority, Category, Difficulty, Pomodoro, Workspace dir, Due date */}
+          {/* Metadata pills row: Quick status selector, Pomodoro, Workspace dir, Due date */}
           <div className="mt-1.5 flex flex-wrap items-center gap-1.5 text-[11px]">
             <select
               value={todo.status}
@@ -521,19 +467,6 @@ export function TodoItemRow({
               ))}
             </select>
 
-            <span
-              className={`rounded border px-1.5 py-[1px] font-mono-num font-medium ${priorityMeta.badgeClass}`}
-            >
-              {priorityMeta.label}
-            </span>
-            <span className="rounded border border-white/[0.08] bg-white/[0.03] px-1.5 py-[1px] text-[#b5bece]">
-              {TODO_CATEGORY_LABELS[todo.category]}
-            </span>
-            <span
-              className={`rounded border px-1.5 py-[1px] font-medium ${costMeta.badgeClass}`}
-            >
-              {costMeta.label}
-            </span>
             {todo.pomodoroCount > 0 && (
               <span
                 title={`该任务已使用 ${todo.pomodoroCount} 个番茄钟，累计专注 ${todo.pomodoroMinutes} 分钟`}

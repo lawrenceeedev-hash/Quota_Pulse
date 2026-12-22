@@ -13,7 +13,7 @@ import {
 } from 'lucide-react';
 import type { CreateTodoInput, TodoItem } from '@quota/shared';
 import type { PomodoroController } from '../hooks/usePomodoro';
-import { TODO_PRIORITY_META, TODO_STATUS_LABELS } from '../lib/format';
+import { TODO_STATUS_LABELS } from '../lib/format';
 
 interface MiniTodoViewProps {
   todos: TodoItem[];
@@ -171,7 +171,6 @@ export function MiniTodoView({
           <ul className="divide-y divide-white/[0.045]">
             {visibleTodos.map((todo) => {
               const isDone = todo.status === 'done';
-              const priorityMeta = TODO_PRIORITY_META[todo.priority];
               const isSelected = pomodoro.selectedTodoId === todo.id;
               const isWorkMode = pomodoro.mode === 'work';
               const isRunning =
@@ -205,11 +204,6 @@ export function MiniTodoView({
                       <Circle className="h-3.5 w-3.5" />
                     )}
                   </button>
-
-                  <span
-                    className={`h-1.5 w-1.5 shrink-0 rounded-full ${priorityMeta.dotClass}`}
-                    title={`优先级 ${priorityMeta.label}`}
-                  />
 
                   <span
                     title={[

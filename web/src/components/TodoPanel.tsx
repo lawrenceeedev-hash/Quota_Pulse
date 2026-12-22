@@ -14,15 +14,11 @@ import type {
   CreateWorkLogInput,
   PomodoroSettings,
   PomodoroTodayStats,
-  TodoCategory,
-  TodoCostTier,
   TodoItem,
-  TodoPriority,
   UpdateTodoInput,
   WorkLogEntry,
 } from '@quota/shared';
 import type { PomodoroController } from '../hooks/usePomodoro';
-import { TODO_CATEGORY_LABELS } from '../lib/format';
 import { PomodoroPanel } from './PomodoroPanel';
 import { TodoItemRow } from './TodoItemRow';
 
@@ -64,9 +60,6 @@ export function TodoPanel({
 
   // Quick-add form state
   const [title, setTitle] = useState('');
-  const [priority, setPriority] = useState<TodoPriority>('p2');
-  const [costTier, setCostTier] = useState<TodoCostTier>('medium');
-  const [category, setCategory] = useState<TodoCategory>('fullstack');
   const [workspacePath, setWorkspacePath] = useState('');
   const [notes, setNotes] = useState('');
   const [dueDate, setDueDate] = useState('');
@@ -132,9 +125,6 @@ export function TodoPanel({
     const created = await onCreateTodo({
       title: trimmed,
       notes: notes.trim() || undefined,
-      priority,
-      costTier,
-      category,
       workspacePath: workspacePath.trim() || null,
       dueDate: dueDate || null,
     });
@@ -217,78 +207,7 @@ export function TodoPanel({
           </button>
         </div>
 
-        {/* Inline compact selectors: Priority + Category + Difficulty */}
-        <div className="mt-2 flex flex-wrap items-center justify-between gap-2 border-t border-white/[0.06] pt-2">
-          <div className="flex flex-wrap items-center gap-1.5 text-[11.5px]">
-            <select
-              value={priority}
-              onChange={(e) => setPriority(e.target.value as TodoPriority)}
-              aria-label="优先级"
-              className="h-6 rounded border border-white/[0.08] bg-[#101319] px-1.5 font-mono-num text-[#d4d9e5] outline-none focus:border-emerald-500/40"
-            >
-              <option value="p0">P0</option>
-              <option value="p1">P1</option>
-              <option value="p2">P2</option>
-              <option value="p3">P3</option>
-            </select>
-
-            <select
-              value={category}
-              onChange={(e) => setCategory(e.target.value as TodoCategory)}
-              aria-label="任务类型"
-              className="h-6 rounded border border-white/[0.08] bg-[#101319] px-1.5 text-[#d4d9e5] outline-none focus:border-emerald-500/40"
-            >
-              {(Object.keys(TODO_CATEGORY_LABELS) as TodoCategory[]).map((cat) => (
-                <option key={cat} value={cat}>
-                  {TODO_CATEGORY_LABELS[cat]}
-                </option>
-              ))}
-            </select>
-
-            <div
-              title="任务难度（低 / 中 / 高）"
-              className="inline-flex overflow-hidden rounded border border-white/[0.08] bg-[#101319]"
-            >
-              {(
-                [
-                  ['light', '低'],
-                  ['medium', '中'],
-                  ['heavy', '高'],
-                ] as const
-              ).map(([tier, label]) => (
-                <button
-                  key={tier}
-                  type="button"
-                  onClick={() => setCostTier(tier)}
-                  className={`px-2 py-0.5 text-[11.5px] font-medium transition ${
-                    costTier === tier
-                      ? tier === 'heavy'
-                        ? 'bg-amber-500/25 text-amber-200'
-                        : 'bg-emerald-500/22 text-emerald-200'
-                      : 'text-[#7e8799] hover:text-[#cfd5e2]'
-                  }`}
-                >
-                  {label}
-                </button>
-              ))}
-            </div>
-          </div>
-
-          <button
-            type="button"
-            onClick={() => setShowExtraFields((v) => !v)}
-            className={`inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11.5px] transition ${
-              showExtraFields || notes || dueDate
-                ? 'bg-white/[0.07] text-[#e8ebf2]'
-                : 'text-[#7c8599] hover:bg-white/[0.04] hover:text-[#cfd5e2]'
-            }`}
-          >
-            <FileText className="h-3 w-3" />
-            备注 / 截止
-          </button>
-        </div>
-
-        {/* Compact Workspace Directory row */}
+        {/* Compact Workspace Directory + Extra fields toggle row */}
         <div className="mt-2 flex items-center gap-1.5 border-t border-white/[0.06] pt-2">
           <FolderOpen className="h-3.5 w-3.5 shrink-0 text-[#667085]" />
           <input
@@ -318,6 +237,18 @@ export function TodoPanel({
               选择目录
             </button>
           )}
+          <button
+            type="button"
+            onClick={() => setShowExtraFields((v) => !v)}
+            className={`inline-flex h-6 shrink-0 items-center gap-1 rounded border px-2 text-[11.5px] transition ${
+              showExtraFields || notes || dueDate
+                ? 'border-white/[0.16] bg-white/[0.07] text-[#e8ebf2]'
+                : 'border-white/[0.08] bg-[#101319] text-[#8b95a8] hover:border-white/[0.18] hover:text-[#cfd5e2]'
+            }`}
+          >
+            <FileText className="h-3 w-3" />
+            备注 / 截止
+          </button>
         </div>
 
         {showExtraFields && (

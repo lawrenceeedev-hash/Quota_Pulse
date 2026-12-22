@@ -5,7 +5,10 @@ import type {
   PomodoroSettings,
   TodoItem,
 } from '@quota/shared';
-import { playPomodoroChime } from '../lib/pomodoroSound';
+import {
+  playPomodoroChime,
+  unlockPomodoroAudio,
+} from '../lib/pomodoroSound';
 
 export type PomodoroPhase = 'idle' | 'running' | 'paused';
 
@@ -43,15 +46,21 @@ export function formatPomodoroClock(ms: number): string {
   return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
 }
 
-function sendDesktopNotification(title: string, body: string): void {
+function sendDesktopNotification(
+  title: string,
+  body: string,
+  silent: boolean,
+): void {
   if (window.desktopApi?.isElectron && window.desktopApi.showNotification) {
-    void window.desktopApi.showNotification(title, body).catch(() => {});
+    void window.desktopApi
+      .showNotification(title, body, { silent })
+      .catch(() => {});
     return;
   }
   if (typeof window !== 'undefined' && 'Notification' in window) {
     if (Notification.permission === 'granted') {
       try {
-        new Notification(title, { body });
+        new Notification(title, { body, silent });
       } catch {
         // ignore browser notification error
       }
@@ -60,7 +69,7 @@ function sendDesktopNotification(title: string, body: string): void {
         .then((perm) => {
           if (perm === 'granted') {
             try {
-              new Notification(title, { body });
+              new Notification(title, { body, silent });
             } catch {
               // ignore
             }
@@ -222,7 +231,8 @@ export function usePomodoro({
         toast(msg, 'success');
       }
       if (curSettings.desktopNotify) {
-        sendDesktopNotification('QuotaPulse · 番茄钟完成', msg);
+        // Silence OS built-in notification sound so only our custom chime plays
+        sendDesktopNotification('QuotaPulse · 番茄钟完成', msg, true);
       }
     } else {
       const msg = boundTodo
@@ -230,7 +240,7 @@ export function usePomodoro({
         : '休息结束，准备开始下一个番茄钟';
       toast(msg, 'info');
       if (curSettings.desktopNotify) {
-        sendDesktopNotification('QuotaPulse · 休息结束', msg);
+        sendDesktopNotification('QuotaPulse · 休息结束', msg, true);
       }
     }
 
@@ -273,24 +283,37 @@ export function usePomodoro({
     return () => window.clearInterval(timer);
   }, [handlePhaseCompleted, phase]);
 
-  // Reflect live countdown in window title while active
+  const formattedTime = useMemo(
+    () => formatPomodoroClock(remainingMs),
+    [remainingMs],
+  );
+
+  // Reflect live countdown in window title while active (only when second/phase/mode changes)
   useEffect(() => {
     if (phase === 'idle') {
-      document.title = DEFAULT_DOC_TITLE;
+      if (document.title !== DEFAULT_DOC_TITLE) {
+        document.title = DEFAULT_DOC_TITLE;
+      }
       return;
     }
-    const clock = formatPomodoroClock(remainingMs);
     const label =
       phase === 'paused'
         ? '已暂停'
         : mode === 'work'
           ? '专注'
           : '休息';
-    document.title = `${clock} ${label} · QuotaPulse`;
+    const nextTitle = `${formattedTime} ${label} · QuotaPulse`;
+    if (document.title !== nextTitle) {
+      document.title = nextTitle;
+    }
+  }, [formattedTime, mode, phase]);
+
+  // Restore default title only on unmount
+  useEffect(() => {
     return () => {
       document.title = DEFAULT_DOC_TITLE;
     };
-  }, [mode, phase, remainingMs]);
+  }, []);
 
   const selectTodo = useCallback((todoId: string | null) => {
     setSelectedTodoId(todoId);
@@ -298,6 +321,7 @@ export function usePomodoro({
 
   const startForTodo = useCallback(
     (todo: TodoItem) => {
+      unlockPomodoroAudio();
       // Clicking the same active task toggles pause/resume
       if (selectedTodoId === todo.id && mode === 'work') {
         if (phase === 'running') {
@@ -332,6 +356,7 @@ export function usePomodoro({
   );
 
   const toggleStartPause = useCallback(() => {
+    unlockPomodoroAudio();
     if (phase === 'running') {
       const rem =
         endsAtMsRef.current !== null
@@ -397,11 +422,6 @@ export function usePomodoro({
     if (totalMs <= 0) return 0;
     return Math.max(0, Math.min(1, 1 - remainingMs / totalMs));
   }, [remainingMs, totalMs]);
-
-  const formattedTime = useMemo(
-    () => formatPomodoroClock(remainingMs),
-    [remainingMs],
-  );
 
   return {
     mode,

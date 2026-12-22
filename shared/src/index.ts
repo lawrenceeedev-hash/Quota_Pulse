@@ -496,7 +496,11 @@ export interface DesktopApiBridge {
   openInVscode(dirPath: string): Promise<{ ok: boolean; error?: string }>;
   openPathInExplorer?(targetPath: string): Promise<{ ok: boolean; error?: string }>;
   pickDirectory(defaultPath?: string): Promise<string | null>;
-  showNotification?(title: string, body: string): Promise<boolean>;
+  showNotification?(
+    title: string,
+    body: string,
+    options?: { silent?: boolean },
+  ): Promise<boolean>;
   onMiniModeChanged?(cb: (enabled: boolean) => void): () => void;
   onAlwaysOnTopChanged?(cb: (enabled: boolean) => void): () => void;
   onNavigateTab?(cb: (tab: 'monitor' | 'summaries' | 'music') => void): () => void;

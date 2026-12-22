@@ -23,6 +23,7 @@ import {
   type TodoItem,
 } from '@quota/shared';
 import type { PomodoroController } from '../hooks/usePomodoro';
+import { playPomodoroChime } from '../lib/pomodoroSound';
 
 interface PomodoroPanelProps {
   pomodoro: PomodoroController;
@@ -559,22 +560,40 @@ export function PomodoroPanel({
               {/* Quick toggles + reset defaults */}
               <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
                 <div className="flex flex-wrap items-center gap-3 text-[#b5bece]">
-                  <label className="inline-flex cursor-pointer items-center gap-1.5">
-                    <input
-                      type="checkbox"
-                      checked={settings.soundEnabled}
-                      onChange={(e) =>
-                        void applyPatch({ soundEnabled: e.target.checked })
-                      }
-                      className="h-3.5 w-3.5 accent-rose-500"
-                    />
-                    {settings.soundEnabled ? (
-                      <Volume2 className="h-3 w-3 text-rose-300" />
-                    ) : (
-                      <VolumeX className="h-3 w-3 text-[#6d768a]" />
-                    )}
-                    <span>提示音</span>
-                  </label>
+                  <div className="inline-flex items-center gap-1.5">
+                    <label className="inline-flex cursor-pointer items-center gap-1.5">
+                      <input
+                        type="checkbox"
+                        checked={settings.soundEnabled}
+                        onChange={(e) =>
+                          applyPatch({ soundEnabled: e.target.checked })
+                        }
+                        className="h-3.5 w-3.5 accent-rose-500"
+                      />
+                      {settings.soundEnabled ? (
+                        <Volume2 className="h-3 w-3 text-rose-300" />
+                      ) : (
+                        <VolumeX className="h-3 w-3 text-[#6d768a]" />
+                      )}
+                      <span>提示音</span>
+                    </label>
+                    <button
+                      type="button"
+                      onClick={() => playPomodoroChime('work_done')}
+                      title="试听工作结束提示音"
+                      className="rounded border border-white/[0.08] bg-[#15181f] px-1.5 py-0.5 text-[10.5px] text-[#98a2b3] transition hover:border-rose-500/40 hover:text-rose-200"
+                    >
+                      试听工作
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => playPomodoroChime('break_done')}
+                      title="试听休息结束提示音"
+                      className="rounded border border-white/[0.08] bg-[#15181f] px-1.5 py-0.5 text-[10.5px] text-[#98a2b3] transition hover:border-sky-500/40 hover:text-sky-200"
+                    >
+                      试听休息
+                    </button>
+                  </div>
 
                   <label className="inline-flex cursor-pointer items-center gap-1.5">
                     <input

@@ -444,7 +444,12 @@ function registerIpc(): void {
   );
   ipcMain.handle(
     'notification:show',
-    (event, title: string, body: string) => {
+    (
+      event,
+      title: string,
+      body: string,
+      options?: { silent?: boolean },
+    ) => {
       assertAuthorizedIpc(event);
       if (!Notification.isSupported() || process.env.QUOTA_SMOKE_TEST === '1') {
         return false;
@@ -455,6 +460,7 @@ function registerIpc(): void {
       const n = new Notification({
         title: safeTitle,
         body: safeBody,
+        silent: Boolean(options?.silent),
       });
       n.on('click', () => {
         if (!mainWindow) createMainWindow();
@@ -511,6 +517,9 @@ if (!gotLock) {
   if (process.platform === 'win32') {
     app.setAppUserModelId('com.quotapulse.app');
   }
+
+  // Allow custom Pomodoro reminder audio to play asynchronously from timer/tray without user-gesture blocking
+  app.commandLine.appendSwitch('autoplay-policy', 'no-user-gesture-required');
 
   app.whenReady().then(async () => {
     setAdapterFetch(async (url, init) => {
