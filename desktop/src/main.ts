@@ -207,19 +207,21 @@ function setMiniMode(enabled: boolean): boolean {
     isMiniMode = true;
     const display = screen.getDisplayMatching(savedNormalBounds);
     const workArea = display.workArea;
-    const providerCount = Math.max(2, serverCtx?.poller.getSnapshots().length ?? 4);
-    const width = 420;
-    const height = Math.min(460, Math.max(260, 88 + providerCount * 62));
-    mainWindow.setMinimumSize(360, 240);
+    const activeTodoCount =
+      serverCtx?.todoStore.list().filter((t) => t.status !== 'done').length ?? 3;
+    const width = 290;
+    const height = Math.min(360, Math.max(205, 104 + Math.max(1, activeTodoCount) * 32));
+    mainWindow.setMinimumSize(250, 150);
     mainWindow.setBounds({
-      x: workArea.x + workArea.width - width - 20,
-      y: workArea.y + 20,
+      x: workArea.x + workArea.width - width - 16,
+      y: workArea.y + 16,
       width,
       height,
     });
     mainWindow.setAlwaysOnTop(true);
   } else {
     isMiniMode = false;
+    mainWindow.setMinimumSize(380, 420);
     mainWindow.setAlwaysOnTop(savedAlwaysOnTopBeforeMini);
     if (savedNormalBounds) {
       mainWindow.setBounds(savedNormalBounds);

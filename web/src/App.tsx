@@ -1,8 +1,9 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { AlertCircle, CheckCircle2, Info, Loader2, Sparkles, X } from 'lucide-react';
 import { useDashboard } from './hooks/useDashboard';
 import { usePomodoro } from './hooks/usePomodoro';
 import { HeaderBar } from './components/HeaderBar';
+import { MiniTodoView } from './components/MiniTodoView';
 import { QuotaBoard } from './components/QuotaBoard';
 import { TodoPanel } from './components/TodoPanel';
 import { SummaryView, type SummaryFocusTarget } from './components/SummaryView';
@@ -31,7 +32,6 @@ export function App() {
     createTodo,
     updateTodo,
     cycleTodoStatus,
-    adoptRecommendation,
     openInVscode,
     openPathInExplorer,
     addWorkLog,
@@ -57,11 +57,13 @@ export function App() {
     useState<SummaryFocusTarget | null>(null);
   const [alwaysOnTop, setAlwaysOnTop] = useState(false);
   const [miniMode, setMiniMode] = useState(false);
-  const [selectedProviderFilter, setSelectedProviderFilter] = useState<string | null>(
-    null,
-  );
   const [providerModalOpen, setProviderModalOpen] = useState(false);
   const [settingsModalOpen, setSettingsModalOpen] = useState(false);
+
+  const activeTodoCount = useMemo(
+    () => dashboard.todos.filter((t) => t.status !== 'done').length,
+    [dashboard.todos],
+  );
 
   // Sync Electron desktop state on mount & subscribe to tray/main-process changes
   useEffect(() => {
@@ -140,10 +142,6 @@ export function App() {
     }
   }, []);
 
-  const handleToggleProviderFilter = useCallback((providerId: string) => {
-    setSelectedProviderFilter((prev) => (prev === providerId ? null : providerId));
-  }, []);
-
   const firstPendingSummary = dashboard.pendingSummaries[0] ?? null;
 
   const handleQuickGenerateFirstPending = useCallback(async () => {
@@ -193,6 +191,7 @@ export function App() {
         isElectron={isElectron}
         activeTab={activeTab}
         pendingSummaryCount={dashboard.pendingSummaries.length}
+        activeTodoCount={activeTodoCount}
         activeMusicLink={activeMusicLink}
         pomodoro={pomodoro}
         onSelectTab={setActiveTab}
@@ -297,7 +296,15 @@ export function App() {
       )}
 
       {/* Main Content Workspace */}
-      {!miniMode && activeTab === 'summaries' ? (
+      {miniMode ? (
+        <MiniTodoView
+          todos={dashboard.todos}
+          pomodoro={pomodoro}
+          onCreateTodo={createTodo}
+          onCycleTodoStatus={(todo) => void cycleTodoStatus(todo)}
+          onOpenInVscode={(dirPath) => void openInVscode(dirPath)}
+        />
+      ) : activeTab === 'summaries' ? (
         <main className="flex min-h-0 flex-1 flex-col overflow-hidden">
           <SummaryView
             pendingSummaries={dashboard.pendingSummaries}
@@ -309,52 +316,32 @@ export function App() {
             onDashboardRefresh={() => void fetchDashboard(true)}
           />
         </main>
-      ) : !miniMode && activeTab === 'music' ? null : (
-        <main
-          className={`grid min-h-0 flex-1 ${
-            miniMode
-              ? 'grid-cols-1'
-              : 'grid-cols-1 lg:grid-cols-[minmax(420px,46%)_1fr]'
-          }`}
-        >
+      ) : activeTab === 'music' ? null : (
+        <main className="grid min-h-0 flex-1 grid-cols-1 lg:grid-cols-[minmax(420px,46%)_1fr]">
           <QuotaBoard
             snapshots={dashboard.snapshots}
             settings={dashboard.settings}
             loading={loading}
-            miniMode={miniMode}
             refreshingProviders={refreshingProviders}
-            selectedProviderFilter={selectedProviderFilter}
             onRefreshProvider={(id) => void refreshProvider(id)}
-            onToggleProviderFilter={handleToggleProviderFilter}
             onOpenProviders={() => setProviderModalOpen(true)}
           />
 
-          {!miniMode && (
-            <TodoPanel
-              todos={dashboard.todos}
-              recentWorkLogs={dashboard.recentWorkLogs}
-              snapshots={dashboard.snapshots}
-              recommendations={dashboard.recommendations}
-              channelLoads={dashboard.channelLoads}
-              modelCatalog={dashboard.modelCatalog}
-              settings={dashboard.settings}
-              pomodoro={pomodoro}
-              pomodoroToday={dashboard.pomodoroToday}
-              selectedProviderFilter={selectedProviderFilter}
-              onUpdatePomodoroSettings={handleUpdatePomodoroSettings}
-              onToggleProviderFilter={handleToggleProviderFilter}
-              onCreateTodo={createTodo}
-              onUpdateTodo={updateTodo}
-              onCycleTodoStatus={(todo) => void cycleTodoStatus(todo)}
-              onAdoptRecommendation={(todoId, modelId, modelName, providerId) =>
-                void adoptRecommendation(todoId, modelId, modelName, providerId)
-              }
-              onOpenInVscode={(dirPath) => void openInVscode(dirPath)}
-              onDeleteTodo={(id) => void deleteTodo(id)}
-              onAddWorkLog={addWorkLog}
-              onDeleteWorkLog={deleteWorkLog}
-            />
-          )}
+          <TodoPanel
+            todos={dashboard.todos}
+            recentWorkLogs={dashboard.recentWorkLogs}
+            settings={dashboard.settings}
+            pomodoro={pomodoro}
+            pomodoroToday={dashboard.pomodoroToday}
+            onUpdatePomodoroSettings={handleUpdatePomodoroSettings}
+            onCreateTodo={createTodo}
+            onUpdateTodo={updateTodo}
+            onCycleTodoStatus={(todo) => void cycleTodoStatus(todo)}
+            onOpenInVscode={(dirPath) => void openInVscode(dirPath)}
+            onDeleteTodo={(id) => void deleteTodo(id)}
+            onAddWorkLog={addWorkLog}
+            onDeleteWorkLog={deleteWorkLog}
+          />
         </main>
       )}
 

@@ -5,7 +5,6 @@ import {
   ChevronUp,
   Clock,
   ExternalLink,
-  Filter,
   RefreshCw,
 } from 'lucide-react';
 import type {
@@ -25,7 +24,6 @@ import {
   formatUsd,
   getBarColorClass,
   getPercentTextClass,
-  getPrimaryWindow,
   openExternalUrl,
 } from '../lib/format';
 import {
@@ -38,10 +36,7 @@ interface QuotaCardProps {
   snapshot: QuotaSnapshot;
   settings: AppSettings;
   refreshing: boolean;
-  miniMode: boolean;
-  isFiltered: boolean;
   onRefresh: (providerId: string) => void;
-  onToggleFilter: (providerId: string) => void;
 }
 
 function getProviderMonogram(name: string): string {
@@ -147,16 +142,12 @@ export function QuotaCard({
   snapshot,
   settings,
   refreshing,
-  miniMode,
-  isFiltered,
   onRefresh,
-  onToggleFilter,
 }: QuotaCardProps) {
   const [expanded, setExpanded] = useState(false);
   const nowMs = useLiveNow();
 
   const urgencyMeta = URGENCY_META[snapshot.urgency];
-  const primaryWindow = useMemo(() => getPrimaryWindow(snapshot), [snapshot]);
 
   // Select top windows for card face (up to 4 in full mode)
   const summaryWindows = useMemo(() => {
@@ -169,74 +160,8 @@ export function QuotaCard({
   const warnThreshold = settings.warningThresholdPercent;
   const critThreshold = settings.criticalThresholdPercent;
 
-  // Ultra-compact Mini Mode card
-  if (miniMode) {
-    const percent = clampPercent(primaryWindow?.remainingPercent);
-    const countdown = primaryWindow
-      ? formatCountdown(primaryWindow.resetsAt, nowMs)
-      : '';
-    const barColor = getBarColorClass(percent, warnThreshold, critThreshold);
-    const textColor = getPercentTextClass(percent, warnThreshold, critThreshold);
-    const metric = primaryWindow ? formatWindowHeadlineMetric(primaryWindow) : null;
-
-    return (
-      <div className="surface-card rounded-lg px-2.5 py-2">
-        <div className="flex items-center justify-between gap-2">
-          <div className="flex min-w-0 items-center gap-2">
-            <span
-              className="h-2 w-2 shrink-0 rounded-full"
-              style={{ backgroundColor: snapshot.accentColor || '#34d399' }}
-            />
-            <span className="truncate text-[12.5px] font-medium text-[#e8ebf2]">
-              {snapshot.name}
-            </span>
-            {snapshot.urgency === 'use_soon' && (
-              <span className="shrink-0 rounded bg-amber-500/15 px-1 py-0.5 text-[10px] font-medium text-amber-300">
-                优先用
-              </span>
-            )}
-          </div>
-
-          <div className="flex shrink-0 items-center gap-2">
-            <span className={`font-mono-num text-[12px] font-semibold ${textColor}`}>
-              {metric?.secondaryText ??
-                (percent !== null ? formatPercent(percent) : metric?.primaryText ?? '--')}
-            </span>
-            {countdown && (
-              <span className="font-mono-num text-[11px] text-[#7e8799]">
-                {countdown}
-              </span>
-            )}
-            <button
-              type="button"
-              onClick={() => onRefresh(snapshot.providerId)}
-              disabled={refreshing}
-              title="刷新此平台"
-              className="rounded p-0.5 text-[#667085] transition hover:bg-white/[0.06] hover:text-white"
-            >
-              <RefreshCw
-                className={`h-3 w-3 ${refreshing ? 'animate-spin text-emerald-400' : ''}`}
-              />
-            </button>
-          </div>
-        </div>
-
-        <div className="mt-1.5 h-[3px] w-full overflow-hidden rounded-full bg-white/[0.07]">
-          <div
-            className={`h-full rounded-full transition-all duration-300 ${barColor}`}
-            style={{ width: `${percent ?? 0}%` }}
-          />
-        </div>
-      </div>
-    );
-  }
-
   return (
-    <div
-      className={`surface-card overflow-hidden rounded-xl ${
-        isFiltered ? 'ring-1 ring-emerald-500/50 border-emerald-500/40' : ''
-      }`}
-    >
+    <div className="surface-card overflow-hidden rounded-xl">
       {/* Top interactive summary area */}
       <div className="p-3">
         {/* Row 1: Platform Identity + Badges + Actions */}
@@ -304,19 +229,6 @@ export function QuotaCard({
 
           {/* Compact icon actions */}
           <div className="flex shrink-0 items-center gap-1">
-            <button
-              type="button"
-              onClick={() => onToggleFilter(snapshot.providerId)}
-              title={isFiltered ? '取消按此平台筛选任务' : '仅看此平台相关任务'}
-              className={`inline-flex h-6 w-6 items-center justify-center rounded-md border transition ${
-                isFiltered
-                  ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-300'
-                  : 'border-transparent text-[#6f798c] hover:border-white/[0.1] hover:bg-white/[0.05] hover:text-[#e8ebf2]'
-              }`}
-            >
-              <Filter className="h-3.5 w-3.5" />
-            </button>
-
             {snapshot.websiteUrl && (
               <button
                 type="button"

@@ -3,6 +3,7 @@ import {
   FileText,
   Headphones,
   LayoutDashboard,
+  ListTodo,
   Minimize2,
   PanelLeftClose,
   PanelLeftOpen,
@@ -31,6 +32,7 @@ interface HeaderBarProps {
   isElectron: boolean;
   activeTab: 'monitor' | 'summaries' | 'music';
   pendingSummaryCount: number;
+  activeTodoCount: number;
   activeMusicLink: MusicLink | null;
   pomodoro: PomodoroController;
   onSelectTab: (tab: 'monitor' | 'summaries' | 'music') => void;
@@ -52,6 +54,7 @@ export function HeaderBar({
   isElectron,
   activeTab,
   pendingSummaryCount,
+  activeTodoCount,
   activeMusicLink,
   pomodoro,
   onSelectTab,
@@ -83,6 +86,104 @@ export function HeaderBar({
             label: '连接中',
             title: '正在连接服务',
           };
+
+  // Ultra-slim header bar for Mini Mode (floating task list)
+  if (miniMode) {
+    return (
+      <header className="sticky top-0 z-30 flex h-8 shrink-0 items-center justify-between gap-1.5 border-b border-white/[0.08] bg-[#0d0f13]/95 px-2">
+        <div className="flex min-w-0 items-center gap-1.5">
+          <ListTodo className="h-3.5 w-3.5 shrink-0 text-emerald-400" />
+          <span className="truncate text-[11.5px] font-semibold tracking-tight text-[#edf0f7]">
+            任务清单
+          </span>
+          <span className="font-mono-num rounded bg-white/[0.06] px-1 py-[0.5px] text-[10px] text-[#98a2b3]">
+            {activeTodoCount}
+          </span>
+
+          {pomodoro.phase !== 'idle' && (
+            <div
+              className={`ml-0.5 flex items-center gap-1 rounded border px-1.5 py-[1px] text-[10.5px] ${
+                pomodoro.phase === 'paused'
+                  ? 'border-amber-500/35 bg-amber-500/12 text-amber-200'
+                  : pomodoro.mode === 'work'
+                    ? 'border-rose-500/35 bg-rose-500/12 text-rose-200'
+                    : 'border-sky-500/35 bg-sky-500/12 text-sky-200'
+              }`}
+            >
+              <Timer
+                className={`h-2.5 w-2.5 shrink-0 ${
+                  pomodoro.phase === 'running' ? 'animate-subtle-pulse' : ''
+                }`}
+              />
+              <span className="font-mono-num font-semibold">
+                {pomodoro.formattedTime}
+              </span>
+              <button
+                type="button"
+                onClick={pomodoro.toggleStartPause}
+                aria-label={
+                  pomodoro.phase === 'running' ? '暂停番茄钟' : '继续番茄钟'
+                }
+                title={pomodoro.phase === 'running' ? '暂停番茄钟' : '继续番茄钟'}
+                className="rounded p-0.5 opacity-80 hover:bg-white/[0.1] hover:opacity-100"
+              >
+                {pomodoro.phase === 'running' ? (
+                  <Pause className="h-2.5 w-2.5" />
+                ) : (
+                  <Play className="h-2.5 w-2.5 fill-current" />
+                )}
+              </button>
+            </div>
+          )}
+        </div>
+
+        <div className="flex shrink-0 items-center gap-1">
+          <button
+            type="button"
+            onClick={onToggleMiniMode}
+            title="恢复完整视图"
+            aria-label="恢复完整视图"
+            className="inline-flex h-5.5 items-center gap-0.5 rounded border border-emerald-500/35 bg-emerald-500/14 px-1.5 text-[10.5px] font-medium text-emerald-300 transition hover:bg-emerald-500/24"
+          >
+            <PanelLeftOpen className="h-3 w-3" />
+            <span>展开</span>
+          </button>
+
+          {isElectron && (
+            <>
+              <button
+                type="button"
+                onClick={onToggleAlwaysOnTop}
+                title={alwaysOnTop ? '取消窗口置顶' : '窗口置顶'}
+                aria-label={alwaysOnTop ? '取消窗口置顶' : '窗口置顶'}
+                className={`inline-flex h-5.5 w-5.5 items-center justify-center rounded border transition ${
+                  alwaysOnTop
+                    ? 'border-amber-400/40 bg-amber-500/15 text-amber-300'
+                    : 'border-white/[0.08] bg-[#15181f] text-[#98a2b3] hover:border-white/[0.18] hover:text-white'
+                }`}
+              >
+                {alwaysOnTop ? (
+                  <Pin className="h-3 w-3" />
+                ) : (
+                  <PinOff className="h-3 w-3" />
+                )}
+              </button>
+
+              <button
+                type="button"
+                onClick={onHideToTray}
+                title="最小化到系统托盘"
+                aria-label="最小化到系统托盘"
+                className="inline-flex h-5.5 w-5.5 items-center justify-center rounded border border-white/[0.08] bg-[#15181f] text-[#98a2b3] transition hover:border-white/[0.18] hover:text-white"
+              >
+                <Minimize2 className="h-3 w-3" />
+              </button>
+            </>
+          )}
+        </div>
+      </header>
+    );
+  }
 
   return (
     <header className="sticky top-0 z-30 flex h-12 shrink-0 items-center justify-between gap-2 border-b border-white/[0.08] bg-[#0d0f13]/92 px-3.5 backdrop-blur-md">
@@ -288,7 +389,7 @@ export function HeaderBar({
         <button
           type="button"
           onClick={onToggleMiniMode}
-          title={miniMode ? '恢复完整双栏视图' : '切换迷你置顶模式（仅保留紧凑额度栏）'}
+          title={miniMode ? '恢复完整双栏视图' : '切换迷你置顶模式（极简悬浮任务清单）'}
           className={`inline-flex h-7 items-center gap-1 rounded-md border px-2 text-[11.5px] font-medium transition ${
             miniMode
               ? 'border-emerald-500/35 bg-emerald-500/14 text-emerald-300'

@@ -1,37 +1,29 @@
 import { useState } from 'react';
 import {
-  AlertTriangle,
-  ArrowRightLeft,
   Calendar,
   Check,
   CheckCircle2,
-  ChevronDown,
   Circle,
-  Clock,
   Code2,
   CornerDownLeft,
   Disc,
   Flame,
   FolderOpen,
+  FolderPlus,
   MessageSquarePlus,
   Pause,
   Pencil,
-  Sparkles,
   Timer,
   Trash2,
-  Unlock,
   X,
 } from 'lucide-react';
 import type {
-  AppSettings,
   CreateWorkLogInput,
-  ModelCatalogEntry,
-  QuotaSnapshot,
   TodoCategory,
   TodoCostTier,
   TodoItem,
   TodoPriority,
-  TodoRecommendation,
+  TodoStatus,
   UpdateTodoInput,
   WorkLogEntry,
 } from '@quota/shared';
@@ -42,21 +34,12 @@ import {
   TODO_STATUS_LABELS,
   formatDueDate,
   formatLocalDateTime,
-  formatPercent,
-  getPercentTextClass,
-  getPrimaryWindow,
   getWorkspaceBasename,
 } from '../lib/format';
-import { formatCountdown, useLiveNow } from '../hooks/useLiveCountdown';
 
 interface TodoItemRowProps {
   todo: TodoItem;
-  recommendation?: TodoRecommendation;
   workLogs: WorkLogEntry[];
-  snapshotsById: Map<string, QuotaSnapshot>;
-  modelCatalog: ModelCatalogEntry[];
-  modelsById: Map<string, ModelCatalogEntry>;
-  settings: AppSettings;
   isPomodoroSelected: boolean;
   isPomodoroRunning: boolean;
   isPomodoroPaused: boolean;
@@ -64,26 +47,21 @@ interface TodoItemRowProps {
   onStartPomodoro: (todo: TodoItem) => void;
   onCycleStatus: (todo: TodoItem) => void;
   onUpdate: (id: string, patch: UpdateTodoInput) => Promise<TodoItem | null>;
-  onAdoptRecommendation: (
-    todoId: string,
-    modelId: string,
-    modelName: string,
-    providerId: string,
-  ) => void;
   onOpenInVscode: (dirPath: string) => void;
   onDelete: (id: string) => void;
   onAddWorkLog: (input: CreateWorkLogInput) => Promise<WorkLogEntry | null>;
   onDeleteWorkLog: (id: string) => Promise<boolean>;
 }
 
+const STATUS_OPTIONS: Array<{ value: TodoStatus; label: string }> = [
+  { value: 'todo', label: '待办' },
+  { value: 'in_progress', label: '进行中' },
+  { value: 'done', label: '已完成' },
+];
+
 export function TodoItemRow({
   todo,
-  recommendation,
   workLogs,
-  snapshotsById,
-  modelCatalog,
-  modelsById,
-  settings,
   isPomodoroSelected,
   isPomodoroRunning,
   isPomodoroPaused,
@@ -91,14 +69,12 @@ export function TodoItemRow({
   onStartPomodoro,
   onCycleStatus,
   onUpdate,
-  onAdoptRecommendation,
   onOpenInVscode,
   onDelete,
   onAddWorkLog,
   onDeleteWorkLog,
 }: TodoItemRowProps) {
   const [editing, setEditing] = useState(false);
-  const [showAlternatives, setShowAlternatives] = useState(false);
   const [showWorkLogs, setShowWorkLogs] = useState(false);
   const [workLogInput, setWorkLogInput] = useState('');
   const [savingWorkLog, setSavingWorkLog] = useState(false);
@@ -106,17 +82,16 @@ export function TodoItemRow({
   // Edit form state
   const [editTitle, setEditTitle] = useState(todo.title);
   const [editNotes, setEditNotes] = useState(todo.notes);
+  const [editStatus, setEditStatus] = useState<TodoStatus>(todo.status);
   const [editPriority, setEditPriority] = useState<TodoPriority>(todo.priority);
   const [editCostTier, setEditCostTier] = useState<TodoCostTier>(todo.costTier);
   const [editCategory, setEditCategory] = useState<TodoCategory>(todo.category);
-  const [editModelId, setEditModelId] = useState<string>(todo.preferredModel ?? '');
   const [editWorkspacePath, setEditWorkspacePath] = useState<string>(
     todo.workspacePath ?? '',
   );
   const [editDueDate, setEditDueDate] = useState<string>(todo.dueDate ?? '');
   const [saving, setSaving] = useState(false);
 
-  const nowMs = useLiveNow();
   const isElectron = Boolean(window.desktopApi?.isElectron);
 
   const priorityMeta = TODO_PRIORITY_META[todo.priority];
@@ -124,65 +99,13 @@ export function TodoItemRow({
   const dueInfo = formatDueDate(todo.dueDate);
   const isDone = todo.status === 'done';
 
-  const boundModel = todo.preferredModel
-    ? modelsById.get(todo.preferredModel) ?? null
-    : null;
-  const effectiveBoundProviderId =
-    todo.assignedProviderId ?? boundModel?.providerId ?? null;
-  const hasManualBinding = Boolean(todo.preferredModel || todo.assignedProviderId);
-
-  const assignedSnapshot = effectiveBoundProviderId
-    ? snapshotsById.get(effectiveBoundProviderId) ?? null
-    : null;
-  const assignedWindow = assignedSnapshot
-    ? getPrimaryWindow(assignedSnapshot, boundModel?.windowGroup)
-    : null;
-
-  const recommendedSnapshot = recommendation
-    ? snapshotsById.get(recommendation.recommendedProviderId) ?? null
-    : null;
-  const recommendedWindow = recommendedSnapshot
-    ? getPrimaryWindow(recommendedSnapshot, recommendation?.recommendedWindowGroup)
-    : null;
-
-  const assignedIsStrained =
-    hasManualBinding &&
-    (Boolean(recommendation?.warning) ||
-      (assignedWindow?.remainingPercent !== null &&
-        assignedWindow?.remainingPercent !== undefined &&
-        assignedWindow.remainingPercent <= settings.criticalThresholdPercent));
-
-  const switchTarget =
-    recommendation &&
-    (recommendation.recommendedModelId !== todo.preferredModel ||
-      recommendation.recommendedProviderId !== effectiveBoundProviderId)
-      ? {
-          modelId: recommendation.recommendedModelId,
-          modelName: recommendation.recommendedModelName,
-          providerId: recommendation.recommendedProviderId,
-        }
-      : recommendation?.alternatives.find(
-          (alt) => alt.modelId !== todo.preferredModel,
-        )
-        ? (() => {
-            const alt = recommendation.alternatives.find(
-              (a) => a.modelId !== todo.preferredModel,
-            )!;
-            return {
-              modelId: alt.modelId,
-              modelName: alt.modelName,
-              providerId: alt.providerId,
-            };
-          })()
-        : null;
-
   const startEditing = () => {
     setEditTitle(todo.title);
     setEditNotes(todo.notes);
+    setEditStatus(todo.status);
     setEditPriority(todo.priority);
     setEditCostTier(todo.costTier);
     setEditCategory(todo.category);
-    setEditModelId(todo.preferredModel ?? '');
     setEditWorkspacePath(todo.workspacePath ?? '');
     setEditDueDate(todo.dueDate ?? '');
     setEditing(true);
@@ -199,20 +122,34 @@ export function TodoItemRow({
     }
   };
 
+  const handleQuickAddDirectory = async () => {
+    const bridge = window.desktopApi;
+    if (bridge?.isElectron) {
+      try {
+        const picked = await bridge.pickDirectory(todo.workspacePath || undefined);
+        if (picked) {
+          await onUpdate(todo.id, { workspacePath: picked });
+        }
+      } catch {
+        // ignore cancel
+      }
+      return;
+    }
+    startEditing();
+  };
+
   const handleSaveEdit = async (e: React.FormEvent) => {
     e.preventDefault();
     const trimmed = editTitle.trim();
     if (!trimmed || saving) return;
     setSaving(true);
-    const chosenModel = editModelId ? modelsById.get(editModelId) : undefined;
     const updated = await onUpdate(todo.id, {
       title: trimmed,
       notes: editNotes.trim(),
+      status: editStatus,
       priority: editPriority,
       costTier: editCostTier,
       category: editCategory,
-      preferredModel: chosenModel ? chosenModel.id : null,
-      assignedProviderId: chosenModel ? chosenModel.providerId : null,
       workspacePath: editWorkspacePath.trim() || null,
       dueDate: editDueDate || null,
     });
@@ -241,8 +178,46 @@ export function TodoItemRow({
     return (
       <form
         onSubmit={handleSaveEdit}
+        onKeyDown={(e) => {
+          if (e.key === 'Escape') {
+            e.preventDefault();
+            setEditing(false);
+          }
+        }}
         className="surface-elevated space-y-2.5 rounded-xl border-emerald-500/35 p-3"
       >
+        <div className="flex items-center justify-between gap-2">
+          <span className="text-[11.5px] font-medium text-emerald-300">
+            编辑任务
+          </span>
+          {/* Status segmented selector */}
+          <div
+            role="group"
+            aria-label="任务状态"
+            className="inline-flex overflow-hidden rounded-md border border-white/[0.09] bg-[#101319] p-0.5 text-[11.5px]"
+          >
+            {STATUS_OPTIONS.map((opt) => (
+              <button
+                key={opt.value}
+                type="button"
+                aria-pressed={editStatus === opt.value}
+                onClick={() => setEditStatus(opt.value)}
+                className={`rounded px-2 py-0.5 font-medium transition ${
+                  editStatus === opt.value
+                    ? opt.value === 'done'
+                      ? 'bg-emerald-500/25 text-emerald-200'
+                      : opt.value === 'in_progress'
+                        ? 'bg-sky-500/25 text-sky-200'
+                        : 'bg-white/[0.12] text-white'
+                    : 'text-[#8b95a8] hover:text-[#d4d9e5]'
+                }`}
+              >
+                {opt.label}
+              </button>
+            ))}
+          </div>
+        </div>
+
         <input
           type="text"
           value={editTitle}
@@ -270,11 +245,22 @@ export function TodoItemRow({
             placeholder="工作目录路径（如 D:\workspace\my-project）"
             className="h-7 min-w-0 flex-1 rounded-md border border-white/[0.09] bg-[#101319] px-2 font-mono-num text-[12px] text-[#d4d9e5] outline-none focus:border-emerald-500/50"
           />
+          {editWorkspacePath && (
+            <button
+              type="button"
+              onClick={() => setEditWorkspacePath('')}
+              title="清空目录"
+              aria-label="清空目录"
+              className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md border border-white/[0.08] bg-[#15181f] text-[#7c8599] hover:text-white"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          )}
           {isElectron && (
             <button
               type="button"
               onClick={() => void handlePickEditDir()}
-              className="inline-flex h-7 shrink-0 items-center rounded-md border border-white/[0.09] bg-[#15181f] px-2 text-[11.5px] text-[#c7cddb] hover:border-white/[0.2] hover:text-white"
+              className="inline-flex h-7 shrink-0 items-center rounded-md border border-white/[0.09] bg-[#15181f] px-2.5 text-[11.5px] text-[#c7cddb] hover:border-emerald-500/40 hover:text-white"
             >
               选择目录
             </button>
@@ -285,6 +271,7 @@ export function TodoItemRow({
           <select
             value={editPriority}
             onChange={(e) => setEditPriority(e.target.value as TodoPriority)}
+            aria-label="优先级"
             className="h-7 rounded-md border border-white/[0.09] bg-[#101319] px-2 text-[#d4d9e5] outline-none"
           >
             <option value="p0">P0 紧急</option>
@@ -296,6 +283,7 @@ export function TodoItemRow({
           <select
             value={editCategory}
             onChange={(e) => setEditCategory(e.target.value as TodoCategory)}
+            aria-label="任务类型"
             className="h-7 rounded-md border border-white/[0.09] bg-[#101319] px-2 text-[#d4d9e5] outline-none"
           >
             {(Object.keys(TODO_CATEGORY_LABELS) as TodoCategory[]).map((cat) => (
@@ -308,6 +296,7 @@ export function TodoItemRow({
           <select
             value={editCostTier}
             onChange={(e) => setEditCostTier(e.target.value as TodoCostTier)}
+            aria-label="任务难度"
             className="h-7 rounded-md border border-white/[0.09] bg-[#101319] px-2 text-[#d4d9e5] outline-none"
           >
             <option value="light">低难度</option>
@@ -315,23 +304,11 @@ export function TodoItemRow({
             <option value="heavy">高难度</option>
           </select>
 
-          <select
-            value={editModelId}
-            onChange={(e) => setEditModelId(e.target.value)}
-            className="h-7 max-w-[210px] rounded-md border border-white/[0.09] bg-[#101319] px-2 text-[#d4d9e5] outline-none"
-          >
-            <option value="">自动推荐模型</option>
-            {modelCatalog.map((m) => (
-              <option key={m.id} value={m.id}>
-                {m.name} ({m.providerName})
-              </option>
-            ))}
-          </select>
-
           <input
             type="date"
             value={editDueDate}
             onChange={(e) => setEditDueDate(e.target.value)}
+            aria-label="截止日期"
             className="h-7 rounded-md border border-white/[0.09] bg-[#101319] px-2 font-mono-num text-[#d4d9e5] outline-none"
           />
         </div>
@@ -351,7 +328,7 @@ export function TodoItemRow({
             className="inline-flex h-7 items-center gap-1 rounded-md bg-emerald-500/90 px-2.5 text-[12px] font-medium text-[#08130d] hover:bg-emerald-400 disabled:opacity-50"
           >
             <Check className="h-3.5 w-3.5" />
-            保存
+            {saving ? '保存中…' : '保存修改'}
           </button>
         </div>
       </form>
@@ -361,7 +338,7 @@ export function TodoItemRow({
   return (
     <div
       className={`group surface-card rounded-xl px-3 py-2.5 ${
-        isDone ? 'opacity-60' : ''
+        isDone ? 'opacity-70' : ''
       } ${
         isPomodoroRunning
           ? 'border-rose-500/45 bg-[#17161d]'
@@ -377,6 +354,7 @@ export function TodoItemRow({
           type="button"
           onClick={() => onCycleStatus(todo)}
           title={`当前状态：${TODO_STATUS_LABELS[todo.status]}（点击切换：待办 → 进行中 → 已完成）`}
+          aria-label={`切换任务状态：${todo.title}`}
           className="mt-0.5 shrink-0 text-[#7c8599] transition hover:text-emerald-400"
         >
           {todo.status === 'done' ? (
@@ -389,7 +367,7 @@ export function TodoItemRow({
         </button>
 
         <div className="min-w-0 flex-1">
-          <div className="flex items-start justify-between gap-2">
+          <div className="flex flex-wrap items-start justify-between gap-2">
             <div className="min-w-0 flex-1">
               <div className="flex flex-wrap items-center gap-1.5">
                 <span
@@ -398,18 +376,13 @@ export function TodoItemRow({
                 />
                 <span
                   onDoubleClick={startEditing}
+                  title="双击或点击右侧「编辑」修改任务"
                   className={`cursor-text text-[13px] font-medium leading-snug ${
                     isDone ? 'text-[#7e8799] line-through' : 'text-[#edf0f7]'
                   }`}
                 >
                   {todo.title}
                 </span>
-
-                {todo.status === 'in_progress' && (
-                  <span className="rounded border border-sky-500/30 bg-sky-500/12 px-1.5 py-[1px] text-[11px] font-medium text-sky-300">
-                    进行中
-                  </span>
-                )}
               </div>
 
               {todo.notes && (
@@ -419,8 +392,8 @@ export function TodoItemRow({
               )}
             </div>
 
-            {/* Actions: Pomodoro + Progress note + VS Code button + hover edit/delete */}
-            <div className="flex shrink-0 items-center gap-1">
+            {/* Actions: Pomodoro + Progress note + VS Code + always-visible Edit + Delete */}
+            <div className="flex shrink-0 flex-wrap items-center gap-1">
               {!isDone && (
                 <button
                   type="button"
@@ -502,29 +475,52 @@ export function TodoItemRow({
                 </button>
               )}
 
-              <div className="flex items-center gap-0.5 opacity-100 transition sm:opacity-0 sm:group-hover:opacity-100">
-                <button
-                  type="button"
-                  onClick={startEditing}
-                  title="编辑任务"
-                  className="inline-flex h-6 w-6 items-center justify-center rounded text-[#7c8599] hover:bg-white/[0.06] hover:text-white"
-                >
-                  <Pencil className="h-3.5 w-3.5" />
-                </button>
-                <button
-                  type="button"
-                  onClick={() => onDelete(todo.id)}
-                  title="删除任务"
-                  className="inline-flex h-6 w-6 items-center justify-center rounded text-[#7c8599] hover:bg-rose-500/15 hover:text-rose-300"
-                >
-                  <Trash2 className="h-3.5 w-3.5" />
-                </button>
-              </div>
+              <button
+                type="button"
+                onClick={startEditing}
+                title="编辑任务（标题、状态、工作目录、优先级、备注等）"
+                className="inline-flex h-6 items-center gap-1 rounded-md border border-white/[0.08] bg-[#101319] px-2 text-[11.5px] font-medium text-[#98a2b3] transition hover:border-white/[0.2] hover:bg-white/[0.06] hover:text-white"
+              >
+                <Pencil className="h-3 w-3" />
+                <span>编辑</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => onDelete(todo.id)}
+                title="删除任务"
+                aria-label={`删除任务：${todo.title}`}
+                className="inline-flex h-6 w-6 items-center justify-center rounded-md border border-transparent text-[#6f798c] transition hover:border-rose-500/30 hover:bg-rose-500/15 hover:text-rose-300"
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+              </button>
             </div>
           </div>
 
-          {/* Metadata pills row: Priority, Category, Difficulty, Workspace dir, Due date */}
+          {/* Metadata pills row: Quick status selector, Priority, Category, Difficulty, Pomodoro, Workspace dir, Due date */}
           <div className="mt-1.5 flex flex-wrap items-center gap-1.5 text-[11px]">
+            <select
+              value={todo.status}
+              onChange={(e) =>
+                void onUpdate(todo.id, { status: e.target.value as TodoStatus })
+              }
+              aria-label={`更改任务状态：${todo.title}`}
+              title="直接切换任务状态"
+              className={`h-5 cursor-pointer rounded border px-1.5 text-[11px] font-medium outline-none transition ${
+                todo.status === 'done'
+                  ? 'border-emerald-500/35 bg-emerald-500/14 text-emerald-300'
+                  : todo.status === 'in_progress'
+                    ? 'border-sky-500/35 bg-sky-500/14 text-sky-300'
+                    : 'border-white/[0.1] bg-white/[0.04] text-[#b5bece] hover:border-white/[0.2]'
+              }`}
+            >
+              {STATUS_OPTIONS.map((opt) => (
+                <option key={opt.value} value={opt.value}>
+                  {opt.label}
+                </option>
+              ))}
+            </select>
+
             <span
               className={`rounded border px-1.5 py-[1px] font-mono-num font-medium ${priorityMeta.badgeClass}`}
             >
@@ -552,7 +548,7 @@ export function TodoItemRow({
                 )}
               </span>
             )}
-            {todo.workspacePath && (
+            {todo.workspacePath ? (
               <span
                 title={todo.workspacePath}
                 className="inline-flex max-w-[200px] items-center gap-1 rounded border border-white/[0.07] bg-white/[0.025] px-1.5 py-[1px] font-mono-num text-[#98a2b3]"
@@ -562,6 +558,16 @@ export function TodoItemRow({
                   {getWorkspaceBasename(todo.workspacePath)}
                 </span>
               </span>
+            ) : (
+              <button
+                type="button"
+                onClick={() => void handleQuickAddDirectory()}
+                title="为该任务添加工作目录"
+                className="inline-flex items-center gap-1 rounded border border-dashed border-white/[0.1] bg-white/[0.015] px-1.5 py-[1px] text-[#7c8599] transition hover:border-emerald-500/35 hover:text-emerald-300"
+              >
+                <FolderPlus className="h-3 w-3 shrink-0" />
+                <span>添加目录</span>
+              </button>
             )}
             {dueInfo && (
               <span
@@ -578,254 +584,6 @@ export function TodoItemRow({
               </span>
             )}
           </div>
-
-          {/* Model Recommendation / Selection Strip for active todos */}
-          {!isDone && (
-            <div className="mt-2">
-              {!hasManualBinding ? (
-                recommendation ? (
-                  <div className="rounded-lg border border-white/[0.07] bg-[#101319] px-2.5 py-1.5">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5 text-[12px]">
-                        <Sparkles className="h-3.5 w-3.5 shrink-0 text-emerald-400" />
-                        <span className="text-[#8b95a8]">推荐模型</span>
-                        <span
-                          className="h-1.5 w-1.5 shrink-0 rounded-full"
-                          style={{
-                            backgroundColor:
-                              recommendedSnapshot?.accentColor || '#34d399',
-                          }}
-                        />
-                        <span className="font-semibold text-[#edf0f7]">
-                          {recommendation.recommendedModelName}
-                        </span>
-                        <span className="text-[11.5px] text-[#7c8599]">
-                          ({recommendation.recommendedProviderName}
-                          {recommendation.recommendedWindowGroup
-                            ? ` · ${recommendation.recommendedWindowGroup}`
-                            : ''}
-                          )
-                        </span>
-
-                        {recommendedWindow && (
-                          <span className="font-mono-num text-[11.5px] text-[#98a2b3]">
-                            · 剩{' '}
-                            <span
-                              className={getPercentTextClass(
-                                recommendedWindow.remainingPercent,
-                                settings.warningThresholdPercent,
-                                settings.criticalThresholdPercent,
-                              )}
-                            >
-                              {formatPercent(recommendedWindow.remainingPercent)}
-                            </span>
-                            {recommendedWindow.resetsAt && (
-                              <span className="text-[#737d91]">
-                                {' '}
-                                ({formatCountdown(recommendedWindow.resetsAt, nowMs)})
-                              </span>
-                            )}
-                          </span>
-                        )}
-                      </div>
-
-                      <div className="flex shrink-0 items-center gap-1.5">
-                        {recommendation.alternatives.length > 0 && (
-                          <button
-                            type="button"
-                            onClick={() => setShowAlternatives((v) => !v)}
-                            className="inline-flex items-center gap-0.5 rounded px-1.5 py-0.5 text-[11px] text-[#8b95a8] transition hover:bg-white/[0.06] hover:text-white"
-                          >
-                            备选
-                            <ChevronDown
-                              className={`h-3 w-3 transition-transform ${
-                                showAlternatives ? 'rotate-180' : ''
-                              }`}
-                            />
-                          </button>
-                        )}
-                        <button
-                          type="button"
-                          onClick={() =>
-                            onAdoptRecommendation(
-                              todo.id,
-                              recommendation.recommendedModelId,
-                              recommendation.recommendedModelName,
-                              recommendation.recommendedProviderId,
-                            )
-                          }
-                          className="inline-flex items-center gap-1 rounded-md border border-emerald-500/35 bg-emerald-500/14 px-2 py-0.5 text-[11.5px] font-medium text-emerald-300 transition hover:bg-emerald-500/24"
-                        >
-                          <Check className="h-3 w-3" />
-                          采纳
-                        </button>
-                      </div>
-                    </div>
-
-                    {recommendation.reason && (
-                      <p className="mt-1 text-[11.5px] text-[#7c8599]">
-                        {recommendation.reason}
-                      </p>
-                    )}
-
-                    {/* Expandable alternative models */}
-                    {showAlternatives && recommendation.alternatives.length > 0 && (
-                      <div className="mt-2 space-y-1 border-t border-white/[0.06] pt-1.5">
-                        {recommendation.alternatives.map((alt) => {
-                          const altSnap = snapshotsById.get(alt.providerId);
-                          const altWin = altSnap
-                            ? getPrimaryWindow(altSnap, alt.windowGroup)
-                            : null;
-                          return (
-                            <div
-                              key={alt.modelId}
-                              className="flex items-center justify-between gap-2 rounded bg-white/[0.02] px-2 py-1 text-[11.5px]"
-                            >
-                              <div className="flex min-w-0 items-center gap-1.5">
-                                <span
-                                  className="h-1.5 w-1.5 shrink-0 rounded-full"
-                                  style={{
-                                    backgroundColor:
-                                      altSnap?.accentColor || '#98a2b3',
-                                  }}
-                                />
-                                <span className="shrink-0 font-medium text-[#d4d9e5]">
-                                  {alt.modelName}
-                                </span>
-                                <span className="shrink-0 text-[11px] text-[#737d91]">
-                                  {alt.providerName}
-                                </span>
-                                {altWin?.remainingPercent !== null &&
-                                  altWin?.remainingPercent !== undefined && (
-                                    <span className="shrink-0 font-mono-num text-[11px] text-[#98a2b3]">
-                                      {formatPercent(altWin.remainingPercent)}
-                                    </span>
-                                  )}
-                                <span className="truncate text-[11px] text-[#6d768a]">
-                                  {alt.reason}
-                                </span>
-                              </div>
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  onAdoptRecommendation(
-                                    todo.id,
-                                    alt.modelId,
-                                    alt.modelName,
-                                    alt.providerId,
-                                  );
-                                  setShowAlternatives(false);
-                                }}
-                                className="shrink-0 rounded border border-white/[0.1] px-1.5 py-0.5 text-[11px] text-[#b9c1d1] hover:border-emerald-500/40 hover:text-emerald-300"
-                              >
-                                选用
-                              </button>
-                            </div>
-                          );
-                        })}
-                      </div>
-                    )}
-                  </div>
-                ) : null
-              ) : (
-                /* Manually selected model state */
-                <div className="space-y-1.5">
-                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-white/[0.07] bg-[#101319] px-2.5 py-1.5 text-[12px]">
-                    <div className="flex min-w-0 flex-wrap items-center gap-1.5">
-                      <span
-                        className="h-2 w-2 shrink-0 rounded-full"
-                        style={{
-                          backgroundColor:
-                            assignedSnapshot?.accentColor || '#667085',
-                        }}
-                      />
-                      <span className="text-[#8b95a8]">已选模型</span>
-                      <span className="font-semibold text-[#edf0f7]">
-                        {boundModel?.name ??
-                          todo.preferredModel ??
-                          assignedSnapshot?.name ??
-                          todo.assignedProviderId}
-                      </span>
-                      {assignedSnapshot && (
-                        <span className="text-[11.5px] text-[#7c8599]">
-                          ({assignedSnapshot.name}
-                          {boundModel?.windowGroup
-                            ? ` · ${boundModel.windowGroup}`
-                            : ''}
-                          )
-                        </span>
-                      )}
-
-                      {assignedWindow && (
-                        <span className="inline-flex items-center gap-1.5 font-mono-num text-[11.5px]">
-                          <span
-                            className={`font-semibold ${getPercentTextClass(
-                              assignedWindow.remainingPercent,
-                              settings.warningThresholdPercent,
-                              settings.criticalThresholdPercent,
-                            )}`}
-                          >
-                            {formatPercent(assignedWindow.remainingPercent)}
-                          </span>
-                          {assignedWindow.resetsAt && (
-                            <span className="inline-flex items-center gap-0.5 text-[#737d91]">
-                              <Clock className="h-3 w-3" />
-                              {formatCountdown(assignedWindow.resetsAt, nowMs)}
-                            </span>
-                          )}
-                        </span>
-                      )}
-                    </div>
-
-                    <button
-                      type="button"
-                      onClick={() =>
-                        void onUpdate(todo.id, {
-                          preferredModel: null,
-                          assignedProviderId: null,
-                        })
-                      }
-                      title="取消手动指定，恢复自动模型推荐"
-                      className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] text-[#7c8599] transition hover:bg-white/[0.06] hover:text-[#d4d9e5]"
-                    >
-                      <Unlock className="h-3 w-3" />
-                      自动
-                    </button>
-                  </div>
-
-                  {/* Warning if selected model's quota bucket is strained */}
-                  {assignedIsStrained && (
-                    <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-500/30 bg-amber-500/[0.09] px-2.5 py-1.5 text-[11.5px] text-amber-200">
-                      <div className="flex min-w-0 items-center gap-1.5">
-                        <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-amber-400" />
-                        <span className="truncate">
-                          {recommendation?.warning ||
-                            `当前模型额度紧张${switchTarget ? `，建议切换为 ${switchTarget.modelName}` : ''}`}
-                        </span>
-                      </div>
-                      {switchTarget && (
-                        <button
-                          type="button"
-                          onClick={() =>
-                            onAdoptRecommendation(
-                              todo.id,
-                              switchTarget.modelId,
-                              switchTarget.modelName,
-                              switchTarget.providerId,
-                            )
-                          }
-                          className="inline-flex shrink-0 items-center gap-1 rounded-md border border-amber-400/40 bg-amber-500/20 px-2 py-0.5 text-[11px] font-medium text-amber-100 transition hover:bg-amber-500/30"
-                        >
-                          <ArrowRightLeft className="h-3 w-3" />
-                          切至 {switchTarget.modelName}
-                        </button>
-                      )}
-                    </div>
-                  )}
-                </div>
-              )}
-            </div>
-          )}
 
           {/* Inline Progress Notes ("随手记进展") drawer */}
           {showWorkLogs && (
@@ -871,6 +629,7 @@ export function TodoItemRow({
                         type="button"
                         onClick={() => void onDeleteWorkLog(log.id)}
                         title="删除该条进展"
+                        aria-label="删除该条进展"
                         className="shrink-0 rounded p-0.5 text-[#6d768a] opacity-0 transition hover:bg-rose-500/15 hover:text-rose-300 group-hover/log:opacity-100"
                       >
                         <Trash2 className="h-3 w-3" />
@@ -879,8 +638,8 @@ export function TodoItemRow({
                   ))}
                 </ul>
               ) : (
-                <p className="mt-1.5 px-0.5 text-[11.5px] text-[#6d768a]">
-                  暂无进展记录，记下的内容会自动汇总进日报与周报。
+                <p className="mt-1.5 px-1 text-[11.5px] text-[#6d768a]">
+                  还没有记录进展，随时记一句，晚上生成日报时会自动汇总
                 </p>
               )}
             </div>
