@@ -37,6 +37,7 @@ nsis:
   createDesktopShortcut: true
   createStartMenuShortcut: true
   shortcutName: QuotaPulse
+  include: desktop/build/installer.nsh
   artifactName: "${productName}-${version}-Setup-${arch}.${ext}"
 
 portable:

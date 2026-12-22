@@ -1,6 +1,9 @@
 node_modules/
 dist/
 build/
+!desktop/build/
+desktop/build/*
+!desktop/build/installer.nsh
 out/
 release/
 data/
