@@ -1,5 +1,6 @@
 import {
   DEFAULT_APP_SETTINGS,
+  evaluateWeekly5hPace,
   type AppSettings,
   type ModelCatalogEntry,
   type QuotaSnapshot,
@@ -358,27 +359,52 @@ function getBucketSoonestReset(
   windowGroup: string | undefined,
   nowMs: number,
   useSoonHours5h: number,
-): { label: string; hoursLeft: number; remainingPercent: number } | null {
-  let best: { label: string; hoursLeft: number; remainingPercent: number } | null =
-    null;
+): {
+  label: string;
+  hoursLeft: number;
+  remainingPercent: number;
+  remaining5hUnits?: number;
+} | null {
+  let best: {
+    label: string;
+    hoursLeft: number;
+    remainingPercent: number;
+    remaining5hUnits?: number;
+  } | null = null;
   for (const w of getBucketWindows(snap, windowGroup)) {
     if (!w.resetsAt || w.remainingPercent === null) continue;
     const resetMs = Date.parse(w.resetsAt);
     if (!Number.isFinite(resetMs)) continue;
     const hoursLeft = (resetMs - nowMs) / 3600_000;
     if (hoursLeft <= 0) continue;
-    if (
-      (w.kind === '5h' &&
-        hoursLeft <= useSoonHours5h &&
-        w.remainingPercent >= 35) ||
-      (w.kind === 'weekly' && hoursLeft <= 24 && w.remainingPercent >= 30)
-    ) {
+
+    if (w.kind === '5h' && hoursLeft <= useSoonHours5h && w.remainingPercent >= 35) {
       if (!best || hoursLeft < best.hoursLeft) {
         best = {
           label: w.group ? `${w.group} ${w.label}` : w.label,
           hoursLeft,
           remainingPercent: w.remainingPercent,
         };
+      }
+    } else if (w.kind === 'weekly') {
+      const pace = evaluateWeekly5hPace(w, nowMs);
+      if (pace !== null) {
+        if (pace.isOverflowRisk && (!best || hoursLeft < best.hoursLeft)) {
+          best = {
+            label: w.group ? `${w.group} ${w.label}` : w.label,
+            hoursLeft,
+            remainingPercent: w.remainingPercent,
+            remaining5hUnits: pace.remaining5hUnits,
+          };
+        }
+      } else if (hoursLeft <= 24 && w.remainingPercent >= 30) {
+        if (!best || hoursLeft < best.hoursLeft) {
+          best = {
+            label: w.group ? `${w.group} ${w.label}` : w.label,
+            hoursLeft,
+            remainingPercent: w.remainingPercent,
+          };
+        }
       }
     }
   }
@@ -388,6 +414,12 @@ function getBucketSoonestReset(
 function formatHoursShort(hours: number): string {
   if (hours < 1) {
     return `${Math.max(1, Math.round(hours * 60))}m`;
+  }
+  if (hours >= 24) {
+    const days = Math.floor(hours / 24);
+    const remH = Math.round(hours - days * 24);
+    if (remH >= 24) return `${days + 1}d`;
+    return remH > 0 ? `${days}d${remH}h` : `${days}d`;
   }
   const h = Math.floor(hours);
   const m = Math.round((hours - h) * 60);
@@ -489,7 +521,9 @@ export function buildRecommendations(
         if (soonInfo) {
           score += 14;
           reasonParts.unshift(
-            `${soonInfo.label}剩 ${Math.round(soonInfo.remainingPercent)}% 且约 ${formatHoursShort(soonInfo.hoursLeft)} 后刷新`,
+            soonInfo.remaining5hUnits !== undefined
+              ? `${soonInfo.label}剩约 ${soonInfo.remaining5hUnits.toFixed(1)} 个 5H（约 ${formatHoursShort(soonInfo.hoursLeft)} 后重置，易用不完）`
+              : `${soonInfo.label}剩 ${Math.round(soonInfo.remainingPercent)}% 且约 ${formatHoursShort(soonInfo.hoursLeft)} 后刷新`,
           );
         }
 

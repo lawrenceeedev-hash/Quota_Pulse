@@ -9,6 +9,7 @@ const {
   ipcMain,
   Menu,
   nativeImage,
+  nativeTheme,
   net,
   Notification,
   screen,
@@ -21,7 +22,11 @@ import {
   setAdapterFetch,
   type RunningAppContext,
 } from '@quota/server';
-import type { QuotaSnapshot } from '@quota/shared';
+import type {
+  PomodoroAlertAction,
+  PomodoroAlertPayload,
+  QuotaSnapshot,
+} from '@quota/shared';
 
 const currentDir =
   typeof __dirname !== 'undefined'
@@ -30,7 +35,14 @@ const currentDir =
 const projectRoot = path.resolve(currentDir, '..', '..');
 
 let mainWindow: Electron.BrowserWindow | null = null;
+let pomodoroAlertWindow: Electron.BrowserWindow | null = null;
+let pendingPomodoroAlert: PomodoroAlertPayload | null = null;
+let alertActionDelivered = false;
+let bringToFrontRestoreTimer: NodeJS.Timeout | null = null;
 let tray: Electron.Tray | null = null;
+let musicWebviewDarkMode = true;
+const activeMusicWebviews = new Set<Electron.WebContents>();
+const webviewDarkCssKeys = new WeakMap<Electron.WebContents, string>();
 let serverCtx: RunningAppContext | null = null;
 let serverUrl = '';
 let isQuitting = false;
@@ -38,7 +50,10 @@ let isShuttingDown = false;
 let isMiniMode = false;
 let allowedOrigin = '';
 let savedNormalBounds: Electron.Rectangle | null = null;
+let savedWasMaximizedBeforeMini = false;
+let savedWasFullScreenBeforeMini = false;
 let savedAlwaysOnTopBeforeMini = false;
+let cancelPendingMiniTransition: (() => void) | null = null;
 
 function createTrayIcon(): Electron.NativeImage {
   // Programmatic 32x32 crisp dark badge with emerald quota arc (no external assets needed)
@@ -197,38 +212,195 @@ function toggleWindowVisibility(): void {
   updateTray(serverCtx?.poller.getSnapshots() ?? []);
 }
 
+function getTargetDisplayForBounds(
+  bounds: Electron.Rectangle,
+): Electron.Display {
+  // Use window center rather than getDisplayMatching so Windows maximized
+  // -8px frame overhangs cannot accidentally pick an adjacent monitor.
+  const centerPoint = {
+    x: Math.round(bounds.x + bounds.width / 2),
+    y: Math.round(bounds.y + bounds.height / 2),
+  };
+  return screen.getDisplayNearestPoint(centerPoint);
+}
+
+function clampBoundsToDisplay(
+  bounds: Electron.Rectangle,
+  display: Electron.Display,
+  minWidth: number,
+  minHeight: number,
+): Electron.Rectangle {
+  const { workArea } = display;
+  const width = Math.max(minWidth, Math.min(bounds.width, workArea.width));
+  const height = Math.max(minHeight, Math.min(bounds.height, workArea.height));
+  const x = Math.max(
+    workArea.x,
+    Math.min(bounds.x, workArea.x + workArea.width - width),
+  );
+  const y = Math.max(
+    workArea.y,
+    Math.min(bounds.y, workArea.y + workArea.height - height),
+  );
+  return {
+    x: Math.round(x),
+    y: Math.round(y),
+    width: Math.round(width),
+    height: Math.round(height),
+  };
+}
+
+function applyBoundsWithDpiGuard(
+  win: Electron.BrowserWindow,
+  targetBounds: Electron.Rectangle,
+): void {
+  win.setBounds(targetBounds);
+  // On Windows mixed-DPI multi-monitor setups, the first setBounds can scale
+  // width/height by the old monitor's DPI before settling on the new monitor.
+  const actual = win.getBounds();
+  if (
+    Math.abs(actual.width - targetBounds.width) > 2 ||
+    Math.abs(actual.height - targetBounds.height) > 2 ||
+    Math.abs(actual.x - targetBounds.x) > 4 ||
+    Math.abs(actual.y - targetBounds.y) > 4
+  ) {
+    win.setBounds(targetBounds);
+  }
+}
+
+function clearPendingMiniTransition(): void {
+  if (cancelPendingMiniTransition) {
+    cancelPendingMiniTransition();
+    cancelPendingMiniTransition = null;
+  }
+}
+
 function setMiniMode(enabled: boolean): boolean {
-  if (!mainWindow) return false;
+  if (!mainWindow || mainWindow.isDestroyed()) return false;
   if (enabled === isMiniMode) return isMiniMode;
 
+  clearPendingMiniTransition();
+
   if (enabled) {
-    savedNormalBounds = mainWindow.getBounds();
-    savedAlwaysOnTopBeforeMini = mainWindow.isAlwaysOnTop();
+    const win = mainWindow;
+    const wasFullScreen = win.isFullScreen();
+    const wasMaximized = win.isMaximized();
+    const currentBounds = win.getBounds();
+    const normalBounds = win.getNormalBounds();
+
+    savedWasFullScreenBeforeMini = wasFullScreen;
+    savedWasMaximizedBeforeMini = wasMaximized;
+    savedNormalBounds =
+      normalBounds.width > 0 && normalBounds.height > 0
+        ? normalBounds
+        : currentBounds;
+    savedAlwaysOnTopBeforeMini = win.isAlwaysOnTop();
     isMiniMode = true;
-    const display = screen.getDisplayMatching(savedNormalBounds);
+
+    const display = getTargetDisplayForBounds(currentBounds);
     const workArea = display.workArea;
     const activeTodoCount =
       serverCtx?.todoStore.list().filter((t) => t.status !== 'done').length ?? 3;
-    const width = 290;
-    const height = Math.min(360, Math.max(205, 104 + Math.max(1, activeTodoCount) * 32));
-    mainWindow.setMinimumSize(250, 150);
-    mainWindow.setBounds({
-      x: workArea.x + workArea.width - width - 16,
-      y: workArea.y + 16,
-      width,
-      height,
-    });
-    mainWindow.setAlwaysOnTop(true);
-  } else {
-    isMiniMode = false;
-    mainWindow.setMinimumSize(380, 420);
-    mainWindow.setAlwaysOnTop(savedAlwaysOnTopBeforeMini);
-    if (savedNormalBounds) {
-      mainWindow.setBounds(savedNormalBounds);
-    } else {
-      mainWindow.setSize(1240, 780);
-      mainWindow.center();
+    const width = Math.min(290, Math.max(250, workArea.width - 32));
+    const height = Math.min(
+      360,
+      Math.max(150, workArea.height - 32),
+      Math.max(205, 104 + Math.max(1, activeTodoCount) * 32),
+    );
+    const targetBounds: Electron.Rectangle = {
+      x: Math.round(workArea.x + workArea.width - width - 16),
+      y: Math.round(workArea.y + 16),
+      width: Math.round(width),
+      height: Math.round(height),
+    };
+
+    if (win.isMinimized()) {
+      win.restore();
     }
+    // Exit fullscreen / maximized BEFORE disabling fullScreenable / maximizable
+    // or applying mini bounds, otherwise Windows ignores setBounds or snaps back.
+    if (wasFullScreen) {
+      win.setFullScreen(false);
+    }
+    if (wasMaximized) {
+      win.unmaximize();
+    }
+
+    const finalizeMiniBounds = () => {
+      if (!mainWindow || mainWindow.isDestroyed() || !isMiniMode) return;
+      if (mainWindow.isFullScreen()) {
+        mainWindow.setFullScreen(false);
+      }
+      if (mainWindow.isMaximized()) {
+        mainWindow.unmaximize();
+      }
+      mainWindow.setMinimumSize(250, 150);
+      applyBoundsWithDpiGuard(mainWindow, targetBounds);
+      if (!mainWindow.isFullScreen()) {
+        mainWindow.setFullScreenable(false);
+      }
+      if (!mainWindow.isMaximized()) {
+        mainWindow.setMaximizable(false);
+      }
+      mainWindow.setAlwaysOnTop(true);
+    };
+
+    finalizeMiniBounds();
+
+    // Windows finishes leaving fullscreen / unmaximizing asynchronously and may
+    // restore pre-maximize bounds after our synchronous call; re-enforce once
+    // the transition settles.
+    if (wasFullScreen || wasMaximized) {
+      const onLeaveFullScreen = () => finalizeMiniBounds();
+      const onUnmaximize = () => finalizeMiniBounds();
+      win.on('leave-full-screen', onLeaveFullScreen);
+      win.on('unmaximize', onUnmaximize);
+
+      const timer1 = setTimeout(() => finalizeMiniBounds(), 80);
+      const timer2 = setTimeout(() => {
+        finalizeMiniBounds();
+        clearPendingMiniTransition();
+      }, 220);
+      timer1.unref?.();
+      timer2.unref?.();
+
+      cancelPendingMiniTransition = () => {
+        clearTimeout(timer1);
+        clearTimeout(timer2);
+        if (!win.isDestroyed()) {
+          win.removeListener('leave-full-screen', onLeaveFullScreen);
+          win.removeListener('unmaximize', onUnmaximize);
+        }
+      };
+    }
+  } else {
+    const win = mainWindow;
+    isMiniMode = false;
+    win.setMaximizable(true);
+    win.setFullScreenable(true);
+    win.setMinimumSize(380, 420);
+    win.setAlwaysOnTop(savedAlwaysOnTopBeforeMini);
+
+    if (savedNormalBounds) {
+      const targetDisplay = getTargetDisplayForBounds(savedNormalBounds);
+      const safeBounds = clampBoundsToDisplay(
+        savedNormalBounds,
+        targetDisplay,
+        380,
+        420,
+      );
+      applyBoundsWithDpiGuard(win, safeBounds);
+    } else {
+      win.setSize(1240, 780);
+      win.center();
+    }
+
+    if (savedWasFullScreenBeforeMini) {
+      win.setFullScreen(true);
+    } else if (savedWasMaximizedBeforeMini) {
+      win.maximize();
+    }
+    savedWasFullScreenBeforeMini = false;
+    savedWasMaximizedBeforeMini = false;
   }
   mainWindow.webContents.send('window:mini-mode-changed', isMiniMode);
   mainWindow.webContents.send('window:always-on-top-changed', mainWindow.isAlwaysOnTop());
@@ -314,7 +486,14 @@ function createMainWindow(): void {
     }
   });
 
+  mainWindow.on('focus', () => {
+    mainWindow?.flashFrame(false);
+  });
+
   mainWindow.on('closed', () => {
+    clearPendingMiniTransition();
+    closePomodoroAlertWindow(false);
+    isMiniMode = false;
     mainWindow = null;
   });
 
@@ -354,6 +533,331 @@ function assertAuthorizedIpc(event: Electron.IpcMainInvokeEvent): void {
       throw new Error('Unauthorized IPC origin');
     }
   }
+}
+
+function assertAuthorizedAlertIpc(event: Electron.IpcMainInvokeEvent): void {
+  const isFromAlert =
+    Boolean(pomodoroAlertWindow) &&
+    !pomodoroAlertWindow!.isDestroyed() &&
+    event.senderFrame === pomodoroAlertWindow!.webContents.mainFrame;
+  const isFromMain =
+    Boolean(mainWindow) &&
+    !mainWindow!.isDestroyed() &&
+    event.senderFrame === mainWindow!.webContents.mainFrame;
+  if (!isFromAlert && !isFromMain) {
+    throw new Error('Unauthorized alert IPC sender');
+  }
+  const frameUrl = event.senderFrame?.url ?? '';
+  if (allowedOrigin) {
+    try {
+      if (new URL(frameUrl).origin !== allowedOrigin) {
+        throw new Error('Unauthorized alert IPC origin');
+      }
+    } catch {
+      throw new Error('Unauthorized alert IPC origin');
+    }
+  }
+}
+
+function sanitizePomodoroAlertPayload(raw: unknown): PomodoroAlertPayload | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const rec = raw as Record<string, unknown>;
+  const finishedMode =
+    rec.finishedMode === 'work' || rec.finishedMode === 'break'
+      ? rec.finishedMode
+      : null;
+  const nextMode =
+    rec.nextMode === 'work' || rec.nextMode === 'break'
+      ? rec.nextMode
+      : finishedMode === 'work'
+        ? 'break'
+        : 'work';
+  if (!finishedMode) return null;
+
+  const id =
+    typeof rec.id === 'string' && rec.id.trim()
+      ? rec.id.trim().slice(0, 80)
+      : `alert-${Date.now()}`;
+  const durationMinutes = Math.max(
+    1,
+    Math.min(180, Math.round(Number(rec.durationMinutes) || 25)),
+  );
+  const nextDurationMinutes = Math.max(
+    1,
+    Math.min(180, Math.round(Number(rec.nextDurationMinutes) || 5)),
+  );
+  const todoTitle =
+    typeof rec.todoTitle === 'string' && rec.todoTitle.trim()
+      ? rec.todoTitle.trim().slice(0, 140)
+      : null;
+  const pomodoroCountNum = Number(rec.pomodoroCount);
+  const pomodoroCount =
+    rec.pomodoroCount !== null &&
+    rec.pomodoroCount !== undefined &&
+    Number.isFinite(pomodoroCountNum) &&
+    pomodoroCountNum >= 0
+      ? Math.round(pomodoroCountNum)
+      : null;
+  const completedAt =
+    typeof rec.completedAt === 'string' && !Number.isNaN(Date.parse(rec.completedAt))
+      ? rec.completedAt
+      : new Date().toISOString();
+
+  return {
+    id,
+    finishedMode,
+    nextMode,
+    durationMinutes,
+    nextDurationMinutes,
+    todoTitle,
+    pomodoroCount,
+    autoStartedNext: Boolean(rec.autoStartedNext),
+    completedAt,
+    isPreview: Boolean(rec.isPreview),
+  };
+}
+
+function bringMainWindowToFront(options?: {
+  flash?: boolean;
+  keepAlertAbove?: boolean;
+}): void {
+  if (!mainWindow || mainWindow.isDestroyed()) {
+    createMainWindow();
+  }
+  const win = mainWindow;
+  if (!win || win.isDestroyed()) return;
+
+  const wasAlwaysOnTop = win.isAlwaysOnTop();
+  if (win.isMinimized()) {
+    win.restore();
+  }
+  if (!win.isVisible()) {
+    win.show();
+  }
+
+  // Use temporary top-level elevation so Windows actually brings the window
+  // over fullscreen/active apps instead of only blinking in the taskbar.
+  const elevationLevel = options?.keepAlertAbove ? 'floating' : 'screen-saver';
+  win.setAlwaysOnTop(true, elevationLevel);
+  win.moveTop();
+  win.focus();
+  app.focus({ steal: true });
+  if (options?.flash) {
+    win.flashFrame(true);
+  }
+  win.webContents.send('window:navigate-tab', 'monitor');
+  updateTray(serverCtx?.poller.getSnapshots() ?? []);
+
+  if (bringToFrontRestoreTimer) {
+    clearTimeout(bringToFrontRestoreTimer);
+    bringToFrontRestoreTimer = null;
+  }
+  if (!wasAlwaysOnTop && !isMiniMode) {
+    bringToFrontRestoreTimer = setTimeout(() => {
+      bringToFrontRestoreTimer = null;
+      if (!win.isDestroyed() && !isMiniMode) {
+        win.setAlwaysOnTop(false);
+      }
+    }, 450);
+    bringToFrontRestoreTimer.unref?.();
+  }
+}
+
+function closePomodoroAlertWindow(notifyDismiss = false): void {
+  const prevAlert = pendingPomodoroAlert;
+  pendingPomodoroAlert = null;
+  if (pomodoroAlertWindow && !pomodoroAlertWindow.isDestroyed()) {
+    alertActionDelivered = !notifyDismiss;
+    pomodoroAlertWindow.close();
+  }
+  pomodoroAlertWindow = null;
+  if (notifyDismiss && prevAlert && mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.webContents.send('pomodoro:alert-action', 'dismiss', prevAlert.id);
+  }
+}
+
+function getCenterBoundsForCursorDisplay(
+  width: number,
+  height: number,
+): Electron.Rectangle {
+  const cursorPoint = screen.getCursorScreenPoint();
+  const display = screen.getDisplayNearestPoint(cursorPoint);
+  const { workArea } = display;
+  const clampedW = Math.min(width, Math.max(320, workArea.width - 32));
+  const clampedH = Math.min(height, Math.max(260, workArea.height - 32));
+  return {
+    x: Math.round(workArea.x + (workArea.width - clampedW) / 2),
+    y: Math.round(workArea.y + (workArea.height - clampedH) / 2),
+    width: Math.round(clampedW),
+    height: Math.round(clampedH),
+  };
+}
+
+function showPomodoroAlertWindow(payload: PomodoroAlertPayload): boolean {
+  const preloadPath = path.join(currentDir, 'preload.cjs');
+  const targetBounds = getCenterBoundsForCursorDisplay(500, 372);
+  pendingPomodoroAlert = payload;
+  alertActionDelivered = false;
+
+  if (pomodoroAlertWindow && !pomodoroAlertWindow.isDestroyed()) {
+    applyBoundsWithDpiGuard(pomodoroAlertWindow, targetBounds);
+    pomodoroAlertWindow.setAlwaysOnTop(true, 'screen-saver');
+    pomodoroAlertWindow.show();
+    pomodoroAlertWindow.moveTop();
+    pomodoroAlertWindow.focus();
+    app.focus({ steal: true });
+    pomodoroAlertWindow.webContents.send('pomodoro:alert-data', payload);
+    return true;
+  }
+
+  const base = process.env.QUOTA_DEV_URL ?? serverUrl;
+  let alertUrl: string;
+  try {
+    const parsed = new URL(base);
+    parsed.searchParams.set('view', 'pomodoro-alert');
+    alertUrl = parsed.toString();
+  } catch {
+    return false;
+  }
+
+  const win = new BrowserWindow({
+    x: targetBounds.x,
+    y: targetBounds.y,
+    width: targetBounds.width,
+    height: targetBounds.height,
+    frame: false,
+    resizable: false,
+    movable: true,
+    minimizable: false,
+    maximizable: false,
+    fullscreenable: false,
+    skipTaskbar: true,
+    alwaysOnTop: true,
+    show: false,
+    title: 'QuotaPulse · 番茄钟提醒',
+    backgroundColor: '#11141c',
+    icon: createTrayIcon(),
+    webPreferences: {
+      preload: preloadPath,
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
+      backgroundThrottling: false,
+    },
+  });
+
+  pomodoroAlertWindow = win;
+
+  win.webContents.on('will-navigate', (event, url) => {
+    try {
+      if (allowedOrigin && new URL(url).origin !== allowedOrigin) {
+        event.preventDefault();
+      }
+    } catch {
+      event.preventDefault();
+    }
+  });
+
+  win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+
+  win.webContents.on('did-fail-load', () => {
+    if (!win.isDestroyed()) {
+      win.close();
+    }
+  });
+
+  win.webContents.on('render-process-gone', () => {
+    if (!win.isDestroyed()) {
+      win.close();
+    }
+  });
+
+  win.once('ready-to-show', () => {
+    if (win.isDestroyed()) return;
+    applyBoundsWithDpiGuard(win, targetBounds);
+    win.setAlwaysOnTop(true, 'screen-saver');
+    win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
+    win.show();
+    win.moveTop();
+    win.focus();
+    app.focus({ steal: true });
+    if (pendingPomodoroAlert) {
+      win.webContents.send('pomodoro:alert-data', pendingPomodoroAlert);
+    }
+  });
+
+  win.on('closed', () => {
+    const closedAlert = pendingPomodoroAlert;
+    if (pomodoroAlertWindow === win) {
+      pomodoroAlertWindow = null;
+    }
+    pendingPomodoroAlert = null;
+    if (!alertActionDelivered && closedAlert && mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.webContents.send('pomodoro:alert-action', 'dismiss', closedAlert.id);
+    }
+    alertActionDelivered = false;
+  });
+
+  void win.loadURL(alertUrl);
+  return true;
+}
+
+function applyWebviewDarkMode(
+  contents: Electron.WebContents,
+  enabled: boolean,
+): void {
+  if (contents.isDestroyed()) return;
+
+  // Use Chromium Blink's native Auto Dark Mode & default dark canvas via CDP on
+  // the embedded webview only:
+  // - Eliminates white flash during initial page load
+  // - Darkens light sites (including Shadow DOM like Bilibili comments)
+  // - Automatically skips already-dark sites (e.g. YouTube dark theme)
+  // - Keeps <video>, thumbnails, and images un-inverted and preserves position:fixed
+  try {
+    if (!contents.debugger.isAttached()) {
+      contents.debugger.attach('1.3');
+    }
+    void contents.debugger
+      .sendCommand('Emulation.setDefaultBackgroundColorOverride', {
+        color: enabled ? { r: 13, g: 15, b: 19, a: 1 } : undefined,
+      })
+      .catch(() => {});
+    void contents.debugger
+      .sendCommand('Emulation.setAutoDarkModeOverride', { enabled })
+      .catch(() => {});
+  } catch {
+    // ignore if debugger cannot attach
+  }
+
+  const prevKey = webviewDarkCssKeys.get(contents);
+  if (enabled) {
+    if (!prevKey) {
+      void contents
+        .insertCSS(':root { color-scheme: dark !important; }')
+        .then((key) => {
+          if (!contents.isDestroyed()) {
+            webviewDarkCssKeys.set(contents, key);
+          }
+        })
+        .catch(() => {});
+    }
+  } else if (prevKey) {
+    webviewDarkCssKeys.delete(contents);
+    void contents.removeInsertedCSS(prevKey).catch(() => {});
+  }
+}
+
+function setAllMusicWebviewDarkMode(enabled: boolean): boolean {
+  musicWebviewDarkMode = Boolean(enabled);
+  for (const contents of Array.from(activeMusicWebviews)) {
+    if (contents.isDestroyed()) {
+      activeMusicWebviews.delete(contents);
+      continue;
+    }
+    applyWebviewDarkMode(contents, musicWebviewDarkMode);
+  }
+  return musicWebviewDarkMode;
 }
 
 function registerIpc(): void {
@@ -473,6 +977,85 @@ function registerIpc(): void {
       return true;
     },
   );
+  ipcMain.handle(
+    'pomodoro:trigger-alert',
+    (
+      event,
+      rawPayload: PomodoroAlertPayload,
+      options?: { strongAlertPopup?: boolean; bringToFront?: boolean },
+    ) => {
+      assertAuthorizedIpc(event);
+      if (process.env.QUOTA_SMOKE_TEST === '1') {
+        return false;
+      }
+      const payload = sanitizePomodoroAlertPayload(rawPayload);
+      if (!payload) return false;
+
+      const wantPopup = options?.strongAlertPopup !== false;
+      const wantBringToFront = options?.bringToFront !== false;
+
+      if (wantBringToFront) {
+        bringMainWindowToFront({
+          flash: true,
+          keepAlertAbove: wantPopup,
+        });
+      } else if (mainWindow && !mainWindow.isDestroyed()) {
+        mainWindow.flashFrame(true);
+      }
+
+      if (wantPopup) {
+        return showPomodoroAlertWindow(payload);
+      }
+      return false;
+    },
+  );
+  ipcMain.handle('pomodoro:dismiss-alert', (event) => {
+    assertAuthorizedAlertIpc(event);
+    mainWindow?.flashFrame(false);
+    closePomodoroAlertWindow(false);
+  });
+  ipcMain.handle('pomodoro:get-pending-alert', (event) => {
+    assertAuthorizedAlertIpc(event);
+    return pendingPomodoroAlert;
+  });
+  ipcMain.handle(
+    'pomodoro:alert-action',
+    (event, rawAction: PomodoroAlertAction, rawAlertId: string) => {
+      assertAuthorizedAlertIpc(event);
+      const action: PomodoroAlertAction =
+        rawAction === 'start_next' ||
+        rawAction === 'focus_main' ||
+        rawAction === 'dismiss'
+          ? rawAction
+          : 'dismiss';
+      const alertId =
+        typeof rawAlertId === 'string' && rawAlertId.trim()
+          ? rawAlertId.trim().slice(0, 80)
+          : pendingPomodoroAlert?.id ?? '';
+
+      alertActionDelivered = true;
+      closePomodoroAlertWindow(false);
+      mainWindow?.flashFrame(false);
+
+      if (action === 'focus_main') {
+        bringMainWindowToFront({ flash: false, keepAlertAbove: false });
+      }
+      if (mainWindow && !mainWindow.isDestroyed()) {
+        mainWindow.webContents.send('pomodoro:alert-action', action, alertId);
+      }
+    },
+  );
+  ipcMain.handle(
+    'music:set-webview-dark-mode',
+    (event, enabled: boolean) => {
+      assertAuthorizedIpc(event);
+      return setAllMusicWebviewDarkMode(Boolean(enabled));
+    },
+  );
+  ipcMain.handle('music:get-webview-dark-mode', (event) => {
+    assertAuthorizedIpc(event);
+    return musicWebviewDarkMode;
+  });
 }
 
 const gotLock = app.requestSingleInstanceLock();
@@ -491,6 +1074,35 @@ if (!gotLock) {
 
   app.on('web-contents-created', (_event, contents) => {
     if (contents.getType() !== 'webview') return;
+    activeMusicWebviews.add(contents);
+    applyWebviewDarkMode(contents, musicWebviewDarkMode);
+
+    contents.on('dom-ready', () => {
+      if (musicWebviewDarkMode) {
+        webviewDarkCssKeys.delete(contents);
+        applyWebviewDarkMode(contents, true);
+      }
+    });
+
+    contents.on('did-navigate', () => {
+      if (musicWebviewDarkMode) {
+        webviewDarkCssKeys.delete(contents);
+        applyWebviewDarkMode(contents, true);
+      }
+    });
+
+    contents.on('destroyed', () => {
+      activeMusicWebviews.delete(contents);
+      webviewDarkCssKeys.delete(contents);
+      try {
+        if (contents.debugger.isAttached()) {
+          contents.debugger.detach();
+        }
+      } catch {
+        // ignore
+      }
+    });
+
     contents.on('will-navigate', (navEvent, navUrl) => {
       try {
         const parsed = new URL(navUrl);
@@ -517,6 +1129,9 @@ if (!gotLock) {
   if (process.platform === 'win32') {
     app.setAppUserModelId('com.quotapulse.app');
   }
+
+  // Tell Chromium & embedded web pages that QuotaPulse uses a dark theme
+  nativeTheme.themeSource = 'dark';
 
   // Allow custom Pomodoro reminder audio to play asynchronously from timer/tray without user-gesture blocking
   app.commandLine.appendSwitch('autoplay-policy', 'no-user-gesture-required');
@@ -634,6 +1249,7 @@ if (!gotLock) {
 
   app.on('before-quit', () => {
     isQuitting = true;
+    closePomodoroAlertWindow(false);
   });
 
   app.on('will-quit', (event) => {

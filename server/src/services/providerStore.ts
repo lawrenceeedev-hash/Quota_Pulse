@@ -498,6 +498,10 @@ function normalizePomodoroSettings(
       input?.soundEnabled ?? DEFAULT_POMODORO_SETTINGS.soundEnabled,
     desktopNotify:
       input?.desktopNotify ?? DEFAULT_POMODORO_SETTINGS.desktopNotify,
+    strongAlertPopup:
+      input?.strongAlertPopup ?? DEFAULT_POMODORO_SETTINGS.strongAlertPopup,
+    bringToFront:
+      input?.bringToFront ?? DEFAULT_POMODORO_SETTINGS.bringToFront,
   };
 }
 

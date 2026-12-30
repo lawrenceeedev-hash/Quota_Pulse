@@ -44,7 +44,87 @@ export interface QuotaWindow {
   unit?: string;
   resetsAt: string | null;
   windowSeconds?: number | null;
+  /** How many full 5-hour quota windows one full weekly quota equals (for platforms with both 5h and weekly caps). */
+  weeklyTo5hRatio?: number | null;
   isPrimary?: boolean;
+}
+
+/** Empirical/official conversion ratios: 1 full weekly quota ≈ N full 5-hour quotas */
+export const WEEKLY_TO_5H_RATIOS = {
+  opencodeGo: 2.5,
+  openaiPlus: 6.0,
+  googleAiProGemini: 3.8,
+  googleAiProClaudeGpt: 2.0,
+} as const;
+
+/** Default realistic daily consumption capacity in 5-hour quota units */
+export const WEEKLY_DAILY_5H_BUDGET = 2;
+
+/** Minimum remaining 5-hour units required before triggering a weekly expiry overflow warning */
+export const WEEKLY_OVERFLOW_MIN_5H_UNITS = 1;
+
+export interface Weekly5hPaceInfo {
+  ratio: number;
+  remaining5hUnits: number;
+  available5hUnits: number | null;
+  daysLeft: number | null;
+  isOverflowRisk: boolean;
+}
+
+/**
+ * Evaluates a weekly quota window in equivalent 5-hour quota units and checks
+ * whether remaining quota exceeds what can realistically be consumed before reset
+ * at `daily5hBudget` full 5h windows per day (default: 2/day).
+ * Never flags overflow when remaining quota is below `minAlertUnits` (default: 1).
+ */
+export function evaluateWeekly5hPace(
+  win: Pick<QuotaWindow, 'kind' | 'remainingPercent' | 'resetsAt' | 'weeklyTo5hRatio'>,
+  nowMs: number = Date.now(),
+  daily5hBudget: number = WEEKLY_DAILY_5H_BUDGET,
+  minAlertUnits: number = WEEKLY_OVERFLOW_MIN_5H_UNITS,
+): Weekly5hPaceInfo | null {
+  if (
+    win.kind !== 'weekly' ||
+    win.weeklyTo5hRatio === null ||
+    win.weeklyTo5hRatio === undefined ||
+    !Number.isFinite(win.weeklyTo5hRatio) ||
+    win.weeklyTo5hRatio <= 0 ||
+    win.remainingPercent === null ||
+    !Number.isFinite(win.remainingPercent)
+  ) {
+    return null;
+  }
+
+  const clampedPercent = Math.max(0, Math.min(100, win.remainingPercent));
+  const remaining5hUnits = (clampedPercent / 100) * win.weeklyTo5hRatio;
+
+  let daysLeft: number | null = null;
+  let available5hUnits: number | null = null;
+
+  if (win.resetsAt) {
+    const resetMs = Date.parse(win.resetsAt);
+    if (Number.isFinite(resetMs)) {
+      const deltaMs = resetMs - nowMs;
+      if (deltaMs > 0) {
+        daysLeft = deltaMs / 86_400_000;
+        available5hUnits = daysLeft * Math.max(0, daily5hBudget);
+      }
+    }
+  }
+
+  const eps = 1e-9;
+  const isOverflowRisk =
+    available5hUnits !== null &&
+    remaining5hUnits + eps >= minAlertUnits &&
+    remaining5hUnits > available5hUnits + eps;
+
+  return {
+    ratio: win.weeklyTo5hRatio,
+    remaining5hUnits,
+    available5hUnits,
+    daysLeft,
+    isOverflowRisk,
+  };
 }
 
 export interface ProviderModelStat {
@@ -260,6 +340,23 @@ export interface PomodoroSettings {
   autoStartWork: boolean;
   soundEnabled: boolean;
   desktopNotify: boolean;
+  strongAlertPopup: boolean;
+  bringToFront: boolean;
+}
+
+export type PomodoroAlertAction = 'start_next' | 'focus_main' | 'dismiss';
+
+export interface PomodoroAlertPayload {
+  id: string;
+  finishedMode: PomodoroMode;
+  nextMode: PomodoroMode;
+  durationMinutes: number;
+  nextDurationMinutes: number;
+  todoTitle: string | null;
+  pomodoroCount: number | null;
+  autoStartedNext: boolean;
+  completedAt: string;
+  isPreview?: boolean;
 }
 
 export interface PomodoroSession {
@@ -324,6 +421,8 @@ export const DEFAULT_POMODORO_SETTINGS: PomodoroSettings = {
   autoStartWork: false,
   soundEnabled: true,
   desktopNotify: true,
+  strongAlertPopup: true,
+  bringToFront: true,
 };
 
 export const DEFAULT_APP_SETTINGS: AppSettings = {
@@ -501,6 +600,22 @@ export interface DesktopApiBridge {
     body: string,
     options?: { silent?: boolean },
   ): Promise<boolean>;
+  triggerPomodoroAlert?(
+    payload: PomodoroAlertPayload,
+    options?: { strongAlertPopup?: boolean; bringToFront?: boolean },
+  ): Promise<boolean>;
+  dismissPomodoroAlert?(): Promise<void>;
+  getPendingPomodoroAlert?(): Promise<PomodoroAlertPayload | null>;
+  onPomodoroAlertData?(cb: (payload: PomodoroAlertPayload) => void): () => void;
+  sendPomodoroAlertAction?(
+    action: PomodoroAlertAction,
+    alertId: string,
+  ): Promise<void>;
+  onPomodoroAlertAction?(
+    cb: (action: PomodoroAlertAction, alertId: string) => void,
+  ): () => void;
+  setMusicWebviewDarkMode?(enabled: boolean): Promise<boolean>;
+  getMusicWebviewDarkMode?(): Promise<boolean>;
   onMiniModeChanged?(cb: (enabled: boolean) => void): () => void;
   onAlwaysOnTopChanged?(cb: (enabled: boolean) => void): () => void;
   onNavigateTab?(cb: (tab: 'monitor' | 'summaries' | 'music') => void): () => void;

@@ -1,3 +1,6 @@
+import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { createAppServer, type RunningAppContext } from '../src/app.js';
 
@@ -239,5 +242,62 @@ describe('REST API integration (isolated in-memory DB)', () => {
       url: `/api/music/${link.id}`,
     });
     expect(delRes.statusCode).toBe(200);
+  });
+
+  it('serves freshly rebuilt static assets without server restart and returns 404 for missing assets', async () => {
+    const tempStaticDir = mkdtempSync(path.join(os.tmpdir(), 'quota-static-test-'));
+    try {
+      mkdirSync(path.join(tempStaticDir, 'assets'), { recursive: true });
+      writeFileSync(
+        path.join(tempStaticDir, 'index.html'),
+        '<!doctype html><html><body>ok</body></html>',
+        'utf8',
+      );
+      writeFileSync(
+        path.join(tempStaticDir, 'assets', 'index-old.js'),
+        'console.log("old");',
+        'utf8',
+      );
+
+      ctx = await createAppServer({
+        dbPath: ':memory:',
+        staticDir: tempStaticDir,
+        autoStartPoller: false,
+      });
+
+      // Simulate `npm run build:web` replacing hashed assets while the server stays running
+      writeFileSync(
+        path.join(tempStaticDir, 'assets', 'index-new.js'),
+        'console.log("new");',
+        'utf8',
+      );
+
+      const newAssetRes = await ctx.app.inject({
+        method: 'GET',
+        url: '/assets/index-new.js',
+      });
+      expect(newAssetRes.statusCode).toBe(200);
+      expect(newAssetRes.headers['content-type']).toContain('javascript');
+      expect(newAssetRes.body).toContain('console.log("new")');
+
+      const missingAssetRes = await ctx.app.inject({
+        method: 'GET',
+        url: '/assets/index-missing.js',
+      });
+      expect(missingAssetRes.statusCode).toBe(404);
+
+      const alertHtmlRes = await ctx.app.inject({
+        method: 'GET',
+        url: '/?view=pomodoro-alert',
+      });
+      expect(alertHtmlRes.statusCode).toBe(200);
+      expect(alertHtmlRes.headers['content-type']).toContain('text/html');
+    } finally {
+      if (ctx) {
+        await ctx.closeAll();
+        ctx = null;
+      }
+      rmSync(tempStaticDir, { recursive: true, force: true });
+    }
   });
 });

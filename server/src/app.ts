@@ -710,11 +710,16 @@ export async function createAppServer(
     await app.register(fastifyStatic, {
       root: options.staticDir,
       prefix: '/',
-      wildcard: false,
+      wildcard: true,
     });
     app.setNotFoundHandler((request, reply) => {
-      if (request.url.startsWith('/api/')) {
-        reply.code(404).send({ error: 'API route not found' });
+      const pathname = request.url.split('?')[0] ?? request.url;
+      if (
+        pathname.startsWith('/api/') ||
+        pathname.startsWith('/assets/') ||
+        /\.[a-z0-9]{1,8}$/i.test(pathname)
+      ) {
+        reply.code(404).send({ error: 'Route not found' });
         return;
       }
       reply.sendFile('index.html');

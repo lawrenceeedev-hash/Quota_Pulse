@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type {
   CreatePomodoroSessionInput,
+  PomodoroAlertAction,
+  PomodoroAlertPayload,
   PomodoroMode,
   PomodoroSettings,
   TodoItem,
@@ -29,15 +31,22 @@ export interface PomodoroController {
   totalMs: number;
   progress: number;
   formattedTime: string;
+  activeAlert: PomodoroAlertPayload | null;
+  showInAppAlert: boolean;
   selectTodo: (todoId: string | null) => void;
   startForTodo: (todo: TodoItem) => void;
   toggleStartPause: () => void;
   reset: () => void;
   skipPhase: () => void;
   switchMode: (nextMode: PomodoroMode) => void;
+  handleAlertAction: (action: PomodoroAlertAction) => void;
+  dismissAlert: () => void;
+  previewAlert: (finishedMode: PomodoroMode) => void;
 }
 
 const DEFAULT_DOC_TITLE = 'QuotaPulse — AI 订阅额度监控与任务调度';
+const REPEAT_CHIME_INTERVAL_MS = 20_000;
+const MAX_REPEAT_CHIMES = 3;
 
 export function formatPomodoroClock(ms: number): string {
   const totalSec = Math.max(0, Math.ceil(ms / 1000));
@@ -94,15 +103,24 @@ export function usePomodoro({
     settings.workMinutes * 60_000,
   );
   const [totalMs, setTotalMs] = useState<number>(settings.workMinutes * 60_000);
+  const [activeAlert, setActiveAlert] = useState<PomodoroAlertPayload | null>(
+    null,
+  );
+  const [showInAppAlert, setShowInAppAlert] = useState(false);
 
   const endsAtMsRef = useRef<number | null>(null);
   const sessionStartedAtRef = useRef<string | null>(null);
   const plannedMinutesRef = useRef<number>(settings.workMinutes);
   const completingRef = useRef<boolean>(false);
+  const repeatChimeTimerRef = useRef<number | null>(null);
+  const repeatChimeCountRef = useRef<number>(0);
+  const activeAlertRef = useRef<PomodoroAlertPayload | null>(null);
+  activeAlertRef.current = activeAlert;
 
   // Latest props refs for timer completion callback without stale closures
   const latestRef = useRef({
     mode,
+    phase,
     selectedTodoId,
     todos,
     settings,
@@ -112,6 +130,7 @@ export function usePomodoro({
   });
   latestRef.current = {
     mode,
+    phase,
     selectedTodoId,
     todos,
     settings,
@@ -119,6 +138,110 @@ export function usePomodoro({
     onAutoStartTodo,
     onToast,
   };
+
+  const clearRepeatChime = useCallback(() => {
+    if (repeatChimeTimerRef.current !== null) {
+      window.clearInterval(repeatChimeTimerRef.current);
+      repeatChimeTimerRef.current = null;
+    }
+    repeatChimeCountRef.current = 0;
+  }, []);
+
+  const dismissAlert = useCallback(
+    (notifyNative = true) => {
+      clearRepeatChime();
+      setActiveAlert(null);
+      setShowInAppAlert(false);
+      if (
+        notifyNative &&
+        window.desktopApi?.isElectron &&
+        window.desktopApi.dismissPomodoroAlert
+      ) {
+        void window.desktopApi.dismissPomodoroAlert().catch(() => {});
+      }
+    },
+    [clearRepeatChime],
+  );
+
+  const presentPhaseAlert = useCallback(
+    (
+      payload: PomodoroAlertPayload,
+      options: {
+        soundEnabled: boolean;
+        strongAlertPopup: boolean;
+        bringToFront: boolean;
+        allowRepeatChime: boolean;
+      },
+    ) => {
+      clearRepeatChime();
+      setActiveAlert(payload);
+
+      if (options.soundEnabled) {
+        const chimeKind =
+          payload.finishedMode === 'work' ? 'work_done' : 'break_done';
+        playPomodoroChime(chimeKind);
+
+        if (
+          options.allowRepeatChime &&
+          (options.strongAlertPopup || options.bringToFront)
+        ) {
+          repeatChimeCountRef.current = 0;
+          repeatChimeTimerRef.current = window.setInterval(() => {
+            if (!activeAlertRef.current || activeAlertRef.current.id !== payload.id) {
+              clearRepeatChime();
+              return;
+            }
+            repeatChimeCountRef.current += 1;
+            if (repeatChimeCountRef.current > MAX_REPEAT_CHIMES) {
+              clearRepeatChime();
+              return;
+            }
+            playPomodoroChime(chimeKind);
+          }, REPEAT_CHIME_INTERVAL_MS);
+        }
+      }
+
+      const bridge = window.desktopApi;
+      if (bridge?.isElectron && bridge.triggerPomodoroAlert) {
+        // Optimistically keep in-app overlay off when native standalone popup is requested;
+        // if native popup fails/declines, fall back to in-app centered dialog.
+        setShowInAppAlert(false);
+        void bridge
+          .triggerPomodoroAlert(payload, {
+            strongAlertPopup: options.strongAlertPopup,
+            bringToFront: options.bringToFront,
+          })
+          .then((openedStandalone) => {
+            if (
+              !openedStandalone &&
+              options.strongAlertPopup &&
+              activeAlertRef.current?.id === payload.id
+            ) {
+              setShowInAppAlert(true);
+            }
+          })
+          .catch(() => {
+            if (
+              options.strongAlertPopup &&
+              activeAlertRef.current?.id === payload.id
+            ) {
+              setShowInAppAlert(true);
+            }
+          });
+        return;
+      }
+
+      if (options.bringToFront) {
+        try {
+          window.focus();
+        } catch {
+          // ignore browser focus restriction
+        }
+      }
+      setShowInAppAlert(options.strongAlertPopup);
+    },
+    [clearRepeatChime],
+  );
 
   const selectedTodo = useMemo(
     () =>
@@ -173,6 +296,50 @@ export function usePomodoro({
     [],
   );
 
+  const handleAlertAction = useCallback(
+    (action: PomodoroAlertAction, fromNative = false) => {
+      const current = activeAlertRef.current;
+      dismissAlert(!fromNative);
+      if (!current || current.isPreview) return;
+
+      if (action === 'start_next' && !current.autoStartedNext) {
+        const {
+          phase: curPhase,
+          selectedTodoId: boundId,
+          todos: curTodos,
+        } = latestRef.current;
+        if (curPhase === 'idle') {
+          const boundTodo = boundId
+            ? curTodos.find((t) => t.id === boundId) ?? null
+            : null;
+          unlockPomodoroAudio();
+          startSessionInternal(current.nextMode, boundTodo);
+        }
+      }
+    },
+    [dismissAlert, startSessionInternal],
+  );
+
+  // Listen for actions sent from the standalone Electron center alert window
+  useEffect(() => {
+    const bridge = window.desktopApi;
+    if (!bridge?.isElectron || !bridge.onPomodoroAlertAction) return;
+    return bridge.onPomodoroAlertAction((action, alertId) => {
+      const current = activeAlertRef.current;
+      if (current && alertId && current.id !== alertId) {
+        return;
+      }
+      handleAlertAction(action, true);
+    });
+  }, [handleAlertAction]);
+
+  // Clean up repeat chime timer on unmount
+  useEffect(() => {
+    return () => {
+      clearRepeatChime();
+    };
+  }, [clearRepeatChime]);
+
   const handlePhaseCompleted = useCallback(async () => {
     if (completingRef.current) return;
     completingRef.current = true;
@@ -205,9 +372,35 @@ export function usePomodoro({
       new Date(Date.now() - durationMinutes * 60_000).toISOString();
     sessionStartedAtRef.current = null;
 
-    if (curSettings.soundEnabled) {
-      playPomodoroChime(finishedMode === 'work' ? 'work_done' : 'break_done');
-    }
+    const nextMode: PomodoroMode = finishedMode === 'work' ? 'break' : 'work';
+    const nextDurationMinutes =
+      nextMode === 'work' ? curSettings.workMinutes : curSettings.breakMinutes;
+    const shouldAutoStart =
+      nextMode === 'break'
+        ? curSettings.autoStartBreak
+        : curSettings.autoStartWork;
+
+    // Fire strong visual & audio alert immediately so there is zero wait on DB I/O
+    const nextCountEstimate =
+      finishedMode === 'work' && boundTodo ? boundTodo.pomodoroCount + 1 : null;
+    const alertPayload: PomodoroAlertPayload = {
+      id: `pomodoro-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+      finishedMode,
+      nextMode,
+      durationMinutes,
+      nextDurationMinutes,
+      todoTitle: boundTodo?.title ?? null,
+      pomodoroCount: nextCountEstimate,
+      autoStartedNext: shouldAutoStart,
+      completedAt,
+    };
+
+    presentPhaseAlert(alertPayload, {
+      soundEnabled: curSettings.soundEnabled,
+      strongAlertPopup: curSettings.strongAlertPopup !== false,
+      bringToFront: curSettings.bringToFront !== false,
+      allowRepeatChime: true,
+    });
 
     // Record session to backend
     const saved = await recordSession({
@@ -217,8 +410,6 @@ export function usePomodoro({
       startedAt,
       completedAt,
     });
-
-    const nextMode: PomodoroMode = finishedMode === 'work' ? 'break' : 'work';
 
     if (finishedMode === 'work') {
       const nextCount = boundTodo ? boundTodo.pomodoroCount + 1 : null;
@@ -244,27 +435,18 @@ export function usePomodoro({
       }
     }
 
-    const shouldAutoStart =
-      nextMode === 'break'
-        ? curSettings.autoStartBreak
-        : curSettings.autoStartWork;
-
     if (shouldAutoStart) {
       startSessionInternal(nextMode, boundTodo);
     } else {
-      const nextMins =
-        nextMode === 'work'
-          ? curSettings.workMinutes
-          : curSettings.breakMinutes;
-      const nextMs = nextMins * 60_000;
-      plannedMinutesRef.current = nextMins;
+      const nextMs = nextDurationMinutes * 60_000;
+      plannedMinutesRef.current = nextDurationMinutes;
       setMode(nextMode);
       setTotalMs(nextMs);
       setRemainingMs(nextMs);
       setPhase('idle');
       completingRef.current = false;
     }
-  }, [startSessionInternal]);
+  }, [presentPhaseAlert, startSessionInternal]);
 
   // High-accuracy wall-clock ticker while running
   useEffect(() => {
@@ -288,8 +470,26 @@ export function usePomodoro({
     [remainingMs],
   );
 
-  // Reflect live countdown in window title while active (only when second/phase/mode changes)
+  // Reflect live countdown or flashing alert banner in window title
   useEffect(() => {
+    if (activeAlert && !activeAlert.isPreview) {
+      const firstTitle =
+        activeAlert.finishedMode === 'work'
+          ? '⏰ 专注结束，起身休息！· QuotaPulse'
+          : '⏰ 休息结束，准备开工！· QuotaPulse';
+      const secondTitle =
+        activeAlert.finishedMode === 'work'
+          ? `☕ 该休息 ${activeAlert.nextDurationMinutes} 分钟了 · QuotaPulse`
+          : `🔥 开始专注 ${activeAlert.nextDurationMinutes} 分钟 · QuotaPulse`;
+      let toggle = false;
+      document.title = firstTitle;
+      const flashTimer = window.setInterval(() => {
+        toggle = !toggle;
+        document.title = toggle ? secondTitle : firstTitle;
+      }, 1000);
+      return () => window.clearInterval(flashTimer);
+    }
+
     if (phase === 'idle') {
       if (document.title !== DEFAULT_DOC_TITLE) {
         document.title = DEFAULT_DOC_TITLE;
@@ -306,7 +506,7 @@ export function usePomodoro({
     if (document.title !== nextTitle) {
       document.title = nextTitle;
     }
-  }, [formattedTime, mode, phase]);
+  }, [activeAlert, formattedTime, mode, phase]);
 
   // Restore default title only on unmount
   useEffect(() => {
@@ -322,6 +522,7 @@ export function usePomodoro({
   const startForTodo = useCallback(
     (todo: TodoItem) => {
       unlockPomodoroAudio();
+      dismissAlert();
       // Clicking the same active task toggles pause/resume
       if (selectedTodoId === todo.id && mode === 'work') {
         if (phase === 'running') {
@@ -352,11 +553,20 @@ export function usePomodoro({
       setSelectedTodoId(todo.id);
       startSessionInternal('work', todo);
     },
-    [handlePhaseCompleted, mode, phase, remainingMs, selectedTodoId, startSessionInternal],
+    [
+      dismissAlert,
+      handlePhaseCompleted,
+      mode,
+      phase,
+      remainingMs,
+      selectedTodoId,
+      startSessionInternal,
+    ],
   );
 
   const toggleStartPause = useCallback(() => {
     unlockPomodoroAudio();
+    dismissAlert();
     if (phase === 'running') {
       const rem =
         endsAtMsRef.current !== null
@@ -382,9 +592,18 @@ export function usePomodoro({
     }
     // idle -> start fresh
     startSessionInternal(mode, selectedTodo);
-  }, [handlePhaseCompleted, mode, phase, remainingMs, selectedTodo, startSessionInternal]);
+  }, [
+    dismissAlert,
+    handlePhaseCompleted,
+    mode,
+    phase,
+    remainingMs,
+    selectedTodo,
+    startSessionInternal,
+  ]);
 
   const reset = useCallback(() => {
+    dismissAlert();
     endsAtMsRef.current = null;
     sessionStartedAtRef.current = null;
     completingRef.current = false;
@@ -394,11 +613,12 @@ export function usePomodoro({
     setPhase('idle');
     setTotalMs(ms);
     setRemainingMs(ms);
-  }, [mode, settings.breakMinutes, settings.workMinutes]);
+  }, [dismissAlert, mode, settings.breakMinutes, settings.workMinutes]);
 
   const switchMode = useCallback(
     (nextMode: PomodoroMode) => {
       if (nextMode === mode) return;
+      dismissAlert();
       endsAtMsRef.current = null;
       sessionStartedAtRef.current = null;
       completingRef.current = false;
@@ -411,12 +631,49 @@ export function usePomodoro({
       setTotalMs(ms);
       setRemainingMs(ms);
     },
-    [mode, settings.breakMinutes, settings.workMinutes],
+    [dismissAlert, mode, settings.breakMinutes, settings.workMinutes],
   );
 
   const skipPhase = useCallback(() => {
     switchMode(mode === 'work' ? 'break' : 'work');
   }, [mode, switchMode]);
+
+  const previewAlert = useCallback(
+    (finishedMode: PomodoroMode) => {
+      unlockPomodoroAudio();
+      const { settings: curSettings, selectedTodoId: boundId, todos: curTodos } =
+        latestRef.current;
+      const boundTodo = boundId
+        ? curTodos.find((t) => t.id === boundId) ?? null
+        : null;
+      const nextMode: PomodoroMode = finishedMode === 'work' ? 'break' : 'work';
+      const payload: PomodoroAlertPayload = {
+        id: `preview-${Date.now()}`,
+        finishedMode,
+        nextMode,
+        durationMinutes:
+          finishedMode === 'work'
+            ? curSettings.workMinutes
+            : curSettings.breakMinutes,
+        nextDurationMinutes:
+          nextMode === 'work'
+            ? curSettings.workMinutes
+            : curSettings.breakMinutes,
+        todoTitle: boundTodo?.title ?? null,
+        pomodoroCount: boundTodo ? boundTodo.pomodoroCount : null,
+        autoStartedNext: false,
+        completedAt: new Date().toISOString(),
+        isPreview: true,
+      };
+      presentPhaseAlert(payload, {
+        soundEnabled: curSettings.soundEnabled,
+        strongAlertPopup: true,
+        bringToFront: curSettings.bringToFront !== false,
+        allowRepeatChime: false,
+      });
+    },
+    [presentPhaseAlert],
+  );
 
   const progress = useMemo(() => {
     if (totalMs <= 0) return 0;
@@ -432,11 +689,17 @@ export function usePomodoro({
     totalMs,
     progress,
     formattedTime,
+    activeAlert,
+    showInAppAlert,
     selectTodo,
     startForTodo,
     toggleStartPause,
     reset,
     skipPhase,
     switchMode,
+    handleAlertAction: (action: PomodoroAlertAction) =>
+      handleAlertAction(action, false),
+    dismissAlert: () => dismissAlert(true),
+    previewAlert,
   };
 }

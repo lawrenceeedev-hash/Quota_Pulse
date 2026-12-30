@@ -3,7 +3,12 @@ import os from 'node:os';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { afterEach, describe, expect, it } from 'vitest';
-import { DEFAULT_APP_SETTINGS, type QuotaWindow } from '@quota/shared';
+import {
+  DEFAULT_APP_SETTINGS,
+  WEEKLY_TO_5H_RATIOS,
+  evaluateWeekly5hPace,
+  type QuotaWindow,
+} from '@quota/shared';
 import {
   buildAllAdapters,
   computeUrgency,
@@ -104,6 +109,7 @@ describe('parseGoogleAgyOutput', () => {
       kind: 'weekly',
       remainingPercent: 90.5,
       usedPercent: 9.5,
+      weeklyTo5hRatio: WEEKLY_TO_5H_RATIOS.googleAiProGemini,
       resetsAt: '2026-12-24T06:29:51.000Z',
     });
     // Claude/GPT group: 5h sorted before weekly
@@ -123,6 +129,7 @@ describe('parseGoogleAgyOutput', () => {
       kind: 'weekly',
       remainingPercent: 100,
       usedPercent: 0,
+      weeklyTo5hRatio: WEEKLY_TO_5H_RATIOS.googleAiProClaudeGpt,
       resetsAt: null,
     });
     // Reset is 2h28m away (> 2h threshold), so plenty
@@ -188,6 +195,7 @@ describe('parseOpenAICodexResponse', () => {
       remainingPercent: 100,
       usedPercent: 0,
       windowSeconds: 604800,
+      weeklyTo5hRatio: WEEKLY_TO_5H_RATIOS.openaiPlus,
       resetsAt: new Date(1798420733 * 1000).toISOString(),
     });
   });
@@ -239,6 +247,7 @@ describe('parseOpenCodeGoResponse', () => {
       kind: 'weekly',
       remainingPercent: 98,
       usedPercent: 2,
+      weeklyTo5hRatio: WEEKLY_TO_5H_RATIOS.opencodeGo,
     });
     expect(snapshot.windows[2]).toMatchObject({
       kind: 'monthly',
@@ -575,6 +584,106 @@ describe('computeUrgency', () => {
     );
     expect(res.urgency).toBe('use_soon');
     expect(res.urgencyHint).toBe('每周 余量 55%，约 12h 后刷新，可优先消耗');
+  });
+
+  it('triggers weekly overflow use_soon when remaining 5h units >= 1 and exceed 2/day budget even > 24h before reset', () => {
+    // OpenAI Plus: 80% of 6.0 = 4.8 5h units; 2 days left => 4.0 achievable => overflow!
+    const resetsIn48h = new Date(
+      FIXED_NOW.getTime() + 48 * 3600 * 1000,
+    ).toISOString();
+    const res = computeUrgency(
+      [
+        baseWindow({
+          label: '每周',
+          kind: 'weekly',
+          remainingPercent: 80,
+          weeklyTo5hRatio: WEEKLY_TO_5H_RATIOS.openaiPlus,
+          resetsAt: resetsIn48h,
+        }),
+      ],
+      DEFAULT_APP_SETTINGS,
+      FIXED_NOW,
+    );
+    expect(res.urgency).toBe('use_soon');
+    expect(res.urgencyHint).toBe(
+      '每周剩约 4.8 个 5H，2d 后重置（按 2/天 仅够 4.0 个），易用不完',
+    );
+  });
+
+  it('does NOT trigger weekly overflow alert when remaining 5h units < 1 even right before reset', () => {
+    // Claude/GPT: 45% of 2.0 = 0.9 5h units (< 1.0 threshold); 6h left => 0.5 achievable
+    const resetsIn6h = new Date(
+      FIXED_NOW.getTime() + 6 * 3600 * 1000,
+    ).toISOString();
+    const res = computeUrgency(
+      [
+        baseWindow({
+          group: 'Claude/GPT',
+          label: '每周',
+          kind: 'weekly',
+          remainingPercent: 45,
+          weeklyTo5hRatio: WEEKLY_TO_5H_RATIOS.googleAiProClaudeGpt,
+          resetsAt: resetsIn6h,
+        }),
+      ],
+      DEFAULT_APP_SETTINGS,
+      FIXED_NOW,
+    );
+    expect(res.urgency).toBe('plenty');
+  });
+
+  it('does NOT trigger weekly overflow alert when 2/day budget is sufficient', () => {
+    // OpenCode Go: 80% of 2.5 = 2.0 5h units; 24h left => 2.0 achievable => enough!
+    const resetsIn24h = new Date(
+      FIXED_NOW.getTime() + 24 * 3600 * 1000,
+    ).toISOString();
+    const res = computeUrgency(
+      [
+        baseWindow({
+          label: '每周',
+          kind: 'weekly',
+          remainingPercent: 80,
+          weeklyTo5hRatio: WEEKLY_TO_5H_RATIOS.opencodeGo,
+          resetsAt: resetsIn24h,
+        }),
+      ],
+      DEFAULT_APP_SETTINGS,
+      FIXED_NOW,
+    );
+    expect(res.urgency).toBe('plenty');
+  });
+
+  it('evaluateWeekly5hPace computes accurate remaining 5h units and handles null resetsAt', () => {
+    const noReset = evaluateWeekly5hPace(
+      {
+        kind: 'weekly',
+        remainingPercent: 100,
+        resetsAt: null,
+        weeklyTo5hRatio: 2.0,
+      },
+      FIXED_NOW.getTime(),
+    );
+    expect(noReset).toEqual({
+      ratio: 2.0,
+      remaining5hUnits: 2.0,
+      available5hUnits: null,
+      daysLeft: null,
+      isOverflowRisk: false,
+    });
+
+    // Exact 1.0 unit (40% of 2.5) with 6h left (0.5 achievable) => should warn
+    const exactOne = evaluateWeekly5hPace(
+      {
+        kind: 'weekly',
+        remainingPercent: 40,
+        resetsAt: new Date(FIXED_NOW.getTime() + 6 * 3600 * 1000).toISOString(),
+        weeklyTo5hRatio: 2.5,
+      },
+      FIXED_NOW.getTime(),
+    );
+    expect(exactOne?.remaining5hUnits).toBeCloseTo(1.0, 5);
+    expect(exactOne?.available5hUnits).toBeCloseTo(0.5, 5);
+    expect(exactOne?.isOverflowRisk).toBe(true);
   });
 
   it('returns caution when remainingPercent <= warningThresholdPercent', () => {

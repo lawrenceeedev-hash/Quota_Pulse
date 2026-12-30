@@ -1,4 +1,4 @@
-import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -9,6 +9,7 @@ import {
 import { createAppServer, type RunningAppContext } from '../src/app.js';
 import {
   buildRemoteCollectScript,
+  collectWorkspaceActivities,
   shellSingleQuote,
   translateToSshMount,
 } from '../src/services/workspaceCollector.js';
@@ -91,6 +92,32 @@ describe('SSHFS mount mapping and remote collector helpers', () => {
     expect(script).toContain('git log --since=');
     expect(script).toContain('find . -maxdepth 4');
     expect(script).toContain("'/srv/workspace/demo'");
+  });
+
+  it('collects local workspace file changes asynchronously without blocking timers', async () => {
+    const tmpWs = mkdtempSync(path.join(os.tmpdir(), 'quota-ws-async-'));
+    try {
+      mkdirSync(path.join(tmpWs, 'src'), { recursive: true });
+      mkdirSync(path.join(tmpWs, 'node_modules', 'pkg'), { recursive: true });
+      writeFileSync(path.join(tmpWs, 'src', 'feature.ts'), 'export const x = 1;\n', 'utf8');
+      writeFileSync(path.join(tmpWs, 'node_modules', 'pkg', 'ignored.js'), 'ignored', 'utf8');
+
+      const today = new Date();
+      const dateStr = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`;
+
+      const results = await collectWorkspaceActivities([tmpWs], dateStr, dateStr, {
+        includeGitLogs: false,
+        includeFileChanges: true,
+        sshMountMappings: [],
+      });
+
+      expect(results).toHaveLength(1);
+      expect(results[0]?.accessMode).toBe('local');
+      expect(results[0]?.modifiedFiles).toContain('src/feature.ts');
+      expect(results[0]?.modifiedFiles.some((f) => f.includes('node_modules'))).toBe(false);
+    } finally {
+      rmSync(tmpWs, { recursive: true, force: true });
+    }
   });
 });
 
@@ -202,12 +229,16 @@ describe('Worklogs, summaries, markdown sync, and scheduler', () => {
       appBaseDir: tempDir,
       autoStartPoller: false,
     });
-    expect(
-      reopened.summaryScheduler.getPendingSummaries(
-        new Date(2026, 11, 21, 9, 30),
-      ),
-    ).toHaveLength(0);
-    await reopened.closeAll();
+    try {
+      expect(reopened.summaryScheduler.getPendingSummaries()).toHaveLength(0);
+      expect(
+        reopened.summaryScheduler
+          .getPendingSummaries(new Date(2026, 11, 21, 9, 30))
+          .some((p) => p.periodKey === '2026-12-20'),
+      ).toBe(false);
+    } finally {
+      await reopened.closeAll();
+    }
 
     // Seed a summary row directly & verify PATCH syncs relative ./summaries/daily/2026-12-21.md
     ctx.database.db

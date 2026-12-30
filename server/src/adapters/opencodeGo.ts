@@ -1,5 +1,6 @@
 import {
   DEFAULT_APP_SETTINGS,
+  WEEKLY_TO_5H_RATIOS,
   type AppSettings,
   type ProviderCategory,
   type QuotaSnapshot,
@@ -185,6 +186,7 @@ export function parseOpenCodeGoResponse(
     now,
   );
   if (weeklyWindow) {
+    weeklyWindow.weeklyTo5hRatio = WEEKLY_TO_5H_RATIOS.opencodeGo;
     windows.push(weeklyWindow);
   }
 

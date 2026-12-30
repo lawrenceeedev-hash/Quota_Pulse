@@ -1,5 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import type { QuotaSnapshot, TodoItem } from '@quota/shared';
+import {
+  WEEKLY_TO_5H_RATIOS,
+  type QuotaSnapshot,
+  type TodoItem,
+} from '@quota/shared';
 import { buildRecommendations, MODEL_CATALOG } from '../src/services/recommender.js';
 
 function makeSnapshot(
@@ -189,6 +193,50 @@ describe('model-level buildRecommendations', () => {
     expect(recs['t-heavy-code']?.warning).toContain('GPT-6.3 Astra');
     // Gemini bucket is still 95%, so Gemini 4 Neon remains #1 for medium research
     expect(recs['t-mid-research']?.recommendedModelId).toBe('gemini-4-neon');
+  });
+
+  it('boosts a channel whose weekly quota overflows the 2/day 5h budget', () => {
+    const snapshots = makeHealthySnapshots();
+    // OpenAI Plus has 85% weekly (= 5.1 5h units) resetting in 36h (3.0 achievable => overflow)
+    snapshots[1] = makeSnapshot({
+      providerId: 'openai-plus',
+      name: 'OpenAI Plus',
+      kind: 'openai_codex',
+      windows: [
+        {
+          id: 'openai-primary',
+          label: '5 小时',
+          kind: '5h',
+          remainingPercent: 100,
+          usedPercent: 0,
+          resetsAt: '2026-12-21T08:00:00.000Z',
+          isPrimary: true,
+        },
+        {
+          id: 'openai-secondary',
+          label: '每周',
+          kind: 'weekly',
+          remainingPercent: 85,
+          usedPercent: 15,
+          weeklyTo5hRatio: WEEKLY_TO_5H_RATIOS.openaiPlus,
+          resetsAt: new Date(now.getTime() + 36 * 3600 * 1000).toISOString(),
+        },
+      ],
+    });
+
+    const todos = [
+      makeTodo({
+        id: 't-mid-code',
+        title: '中难度前后端功能',
+        category: 'fullstack',
+        costTier: 'medium',
+      }),
+    ];
+
+    const recs = buildRecommendations(todos, snapshots, now);
+    // GPT-6.2 Sol (fit 55 + 14 overflow boost) overtakes Claude Sonnet 5.5 (fit 60)
+    expect(recs['t-mid-code']?.recommendedModelId).toBe('gpt-6.2-sol');
+    expect(recs['t-mid-code']?.reason).toContain('5.1 个 5H');
   });
 
   it('skips done todos', () => {

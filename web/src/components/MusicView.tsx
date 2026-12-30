@@ -7,6 +7,7 @@ import {
   Eye,
   EyeOff,
   Headphones,
+  Moon,
   Pencil,
   Play,
   Plus,
@@ -14,6 +15,7 @@ import {
   Search,
   Square,
   Star,
+  Sun,
   Trash2,
   Volume2,
   VolumeX,
@@ -25,6 +27,17 @@ import { openExternalUrl } from '../lib/format';
 import type { ElectronWebviewElement } from '../types/window';
 
 const PRESET_TAGS = ['专注编码', '写论文', '纯音乐', '白噪音', '提神'] as const;
+const WEBVIEW_DARK_STORAGE_KEY = 'quotapulse.musicWebviewDarkMode';
+
+function readStoredWebviewDarkMode(): boolean {
+  try {
+    const raw = window.localStorage.getItem(WEBVIEW_DARK_STORAGE_KEY);
+    if (raw === 'false') return false;
+  } catch {
+    // ignore storage errors
+  }
+  return true;
+}
 
 interface MusicViewProps {
   visible: boolean;
@@ -85,6 +98,17 @@ export function MusicView({
   const [muted, setMuted] = useState(false);
   const [hideVisual, setHideVisual] = useState(false);
   const [playerLoading, setPlayerLoading] = useState(false);
+  const [webviewDarkMode, setWebviewDarkMode] = useState<boolean>(
+    readStoredWebviewDarkMode,
+  );
+
+  // Sync persisted webview dark mode preference to Electron main process
+  useEffect(() => {
+    if (!isElectron || !window.desktopApi?.setMusicWebviewDarkMode) return;
+    void window.desktopApi
+      .setMusicWebviewDarkMode(webviewDarkMode)
+      .catch(() => {});
+  }, [isElectron, webviewDarkMode]);
 
   const loadLinks = useCallback(async () => {
     try {
@@ -239,6 +263,16 @@ export function MusicView({
     setMuted(next);
     try {
       webviewRef.current?.setAudioMuted(next);
+    } catch {
+      // ignore
+    }
+  };
+
+  const handleToggleWebviewDarkMode = () => {
+    const next = !webviewDarkMode;
+    setWebviewDarkMode(next);
+    try {
+      window.localStorage.setItem(WEBVIEW_DARK_STORAGE_KEY, String(next));
     } catch {
       // ignore
     }
@@ -574,6 +608,29 @@ export function MusicView({
                     </button>
                     <button
                       type="button"
+                      onClick={handleToggleWebviewDarkMode}
+                      title={
+                        webviewDarkMode
+                          ? '当前为暗色网页模式，点击恢复网页原色'
+                          : '点击开启网页自动暗色模式（不影响视频画面）'
+                      }
+                      className={`inline-flex h-7 items-center gap-1 rounded-md border px-2 text-[11.5px] transition ${
+                        webviewDarkMode
+                          ? 'border-indigo-400/35 bg-indigo-500/15 text-indigo-200 hover:bg-indigo-500/25'
+                          : 'border-white/[0.08] bg-[#15181f] text-[#c7cddb] hover:border-white/[0.18] hover:text-white'
+                      }`}
+                    >
+                      {webviewDarkMode ? (
+                        <Moon className="h-3.5 w-3.5" />
+                      ) : (
+                        <Sun className="h-3.5 w-3.5" />
+                      )}
+                      <span className="hidden sm:inline">
+                        {webviewDarkMode ? '暗色网页' : '原色网页'}
+                      </span>
+                    </button>
+                    <button
+                      type="button"
                       onClick={() => setHideVisual((v) => !v)}
                       title={hideVisual ? '显示网页画面' : '隐藏视频画面，仅后台听声音'}
                       className={`inline-flex h-7 items-center gap-1 rounded-md border px-2 text-[11.5px] transition ${
@@ -627,8 +684,8 @@ export function MusicView({
                     partition="persist:music"
                     className={
                       hideVisual
-                        ? 'pointer-events-none absolute inset-0 h-full w-full opacity-0'
-                        : 'h-full w-full'
+                        ? 'pointer-events-none absolute inset-0 h-full w-full bg-[#0d0f13] opacity-0'
+                        : 'h-full w-full bg-[#0d0f13]'
                     }
                   />
                   {hideVisual && (

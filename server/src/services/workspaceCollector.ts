@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process';
-import { existsSync, readdirSync, statSync } from 'node:fs';
+import fs from 'node:fs/promises';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import type {
@@ -8,6 +8,12 @@ import type {
 } from '@quota/shared';
 
 const execFileAsync = promisify(execFile);
+
+const LOCAL_ACCESS_TIMEOUT_MS = 2500;
+const LOCAL_SCAN_BUDGET_MS = 2500;
+const LOCAL_WORKSPACE_TIMEOUT_MS = 6500;
+const LOCAL_STAT_CONCURRENCY = 4;
+const MAX_PARALLEL_WORKSPACES = 3;
 
 const IGNORED_DIRS = new Set([
   '.git',
@@ -139,62 +145,161 @@ function parseGitLogText(stdout: string): WorkspaceActivitySnapshot['commits'] {
   return commits;
 }
 
-function scanLocalModifiedFiles(
+function withTimeout<T>(
+  promise: Promise<T>,
+  timeoutMs: number,
+  fallback: T,
+): Promise<{ value: T; timedOut: boolean }> {
+  return new Promise((resolve) => {
+    let settled = false;
+    const timer = setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      resolve({ value: fallback, timedOut: true });
+    }, timeoutMs);
+    timer.unref?.();
+
+    promise
+      .then((value) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        resolve({ value, timedOut: false });
+      })
+      .catch(() => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        resolve({ value: fallback, timedOut: false });
+      });
+  });
+}
+
+async function scanLocalModifiedFiles(
   rootDir: string,
   startMs: number,
   endMs: number,
-): string[] {
+  budgetMs: number = LOCAL_SCAN_BUDGET_MS,
+): Promise<{ files: string[]; timedOut: boolean }> {
   const found: Array<{ rel: string; mtimeMs: number }> = [];
   let visited = 0;
+  let timedOut = false;
   const maxEntries = 2500;
+  const deadline = Date.now() + budgetMs;
 
-  const walk = (dir: string, depth: number) => {
-    if (depth > MAX_SCAN_DEPTH || visited >= maxEntries) return;
-    let entries;
-    try {
-      entries = readdirSync(dir, { withFileTypes: true });
-    } catch {
-      return;
+  // Iterative BFS queue using async fs/promises so Electron main process UI never blocks
+  const queue: Array<{ dir: string; depth: number }> = [{ dir: rootDir, depth: 0 }];
+
+  while (queue.length > 0 && visited < maxEntries) {
+    if (Date.now() >= deadline) {
+      timedOut = true;
+      break;
     }
 
+    const current = queue.shift()!;
+    if (current.depth > MAX_SCAN_DEPTH) continue;
+
+    const remainingMs = Math.max(100, deadline - Date.now());
+    const dirRes = await withTimeout(
+      fs.readdir(current.dir, { withFileTypes: true }),
+      remainingMs,
+      null,
+    );
+    if (dirRes.timedOut) {
+      timedOut = true;
+      break;
+    }
+    const entries = dirRes.value;
+    if (!entries) continue;
+
+    const filesToStat: string[] = [];
     for (const entry of entries) {
       if (visited >= maxEntries) break;
       visited += 1;
       if (IGNORED_DIRS.has(entry.name)) continue;
       if (entry.isSymbolicLink()) continue;
 
-      const full = path.join(dir, entry.name);
+      const full = path.join(current.dir, entry.name);
       if (entry.isDirectory()) {
-        walk(full, depth + 1);
+        if (current.depth + 1 <= MAX_SCAN_DEPTH) {
+          queue.push({ dir: full, depth: current.depth + 1 });
+        }
       } else if (entry.isFile()) {
-        try {
-          const st = statSync(full);
-          if (st.mtimeMs >= startMs && st.mtimeMs <= endMs) {
+        filesToStat.push(full);
+      }
+    }
+
+    // Stat files in small async batches so libuv threadpool stays responsive
+    for (let i = 0; i < filesToStat.length; i += LOCAL_STAT_CONCURRENCY) {
+      if (Date.now() >= deadline) {
+        timedOut = true;
+        break;
+      }
+      const batch = filesToStat.slice(i, i + LOCAL_STAT_CONCURRENCY);
+      const batchRemaining = Math.max(100, deadline - Date.now());
+      const batchRes = await withTimeout(
+        Promise.all(
+          batch.map(async (full) => {
+            try {
+              const st = await fs.stat(full);
+              return { full, mtimeMs: st.mtimeMs };
+            } catch {
+              return null;
+            }
+          }),
+        ),
+        batchRemaining,
+        null,
+      );
+      if (batchRes.timedOut) {
+        timedOut = true;
+        break;
+      }
+      if (batchRes.value) {
+        for (const item of batchRes.value) {
+          if (item && item.mtimeMs >= startMs && item.mtimeMs <= endMs) {
             found.push({
-              rel: path.relative(rootDir, full).replace(/\\/g, '/'),
-              mtimeMs: st.mtimeMs,
+              rel: path.relative(rootDir, item.full).replace(/\\/g, '/'),
+              mtimeMs: item.mtimeMs,
             });
           }
-        } catch {
-          // ignore unreadable files
         }
       }
     }
-  };
+  }
 
-  walk(rootDir, 0);
   found.sort((a, b) => b.mtimeMs - a.mtimeMs);
-  return found.slice(0, MAX_MODIFIED_FILES).map((f) => f.rel);
+  return {
+    files: found.slice(0, MAX_MODIFIED_FILES).map((f) => f.rel),
+    timedOut,
+  };
 }
 
-async function collectLocalWorkspace(
+async function collectLocalWorkspaceInner(
   workspacePath: string,
   startDate: string,
   endDate: string,
   options: { includeGitLogs: boolean; includeFileChanges: boolean },
 ): Promise<WorkspaceActivitySnapshot> {
   const resolved = path.resolve(workspacePath);
-  if (!existsSync(resolved)) {
+  const accessCheck = await withTimeout(
+    fs.access(resolved).then(() => true),
+    LOCAL_ACCESS_TIMEOUT_MS,
+    false,
+  );
+  if (accessCheck.timedOut) {
+    return {
+      workspacePath,
+      accessMode: 'local',
+      isGitRepo: false,
+      commits: [],
+      uncommittedFiles: [],
+      modifiedFiles: [],
+      warning:
+        '目录访问超时已跳过（若为 SSHFS/网络挂载盘，建议在系统设置中配置 SSH 远端映射）',
+    };
+  }
+  if (!accessCheck.value) {
     return {
       workspacePath,
       accessMode: 'local',
@@ -218,7 +323,7 @@ async function collectLocalWorkspace(
   if (options.includeGitLogs) {
     try {
       await execFileAsync('git', ['-C', resolved, 'rev-parse', '--is-inside-work-tree'], {
-        timeout: 4000,
+        timeout: 3000,
         windowsHide: true,
       });
       isGitRepo = true;
@@ -238,10 +343,10 @@ async function collectLocalWorkspace(
             `-n`,
             String(MAX_COMMITS),
           ],
-          { timeout: 6000, windowsHide: true, maxBuffer: 1024 * 1024 },
+          { timeout: 4000, windowsHide: true, maxBuffer: 1024 * 1024 },
         ).catch(() => ({ stdout: '' })),
         execFileAsync('git', ['-C', resolved, 'status', '--short'], {
-          timeout: 4000,
+          timeout: 3000,
           windowsHide: true,
           maxBuffer: 512 * 1024,
         }).catch(() => ({ stdout: '' })),
@@ -258,9 +363,13 @@ async function collectLocalWorkspace(
     }
   }
 
-  const modifiedFiles = options.includeFileChanges
-    ? scanLocalModifiedFiles(resolved, startMs, endMs)
-    : [];
+  let modifiedFiles: string[] = [];
+  let scanTimedOut = false;
+  if (options.includeFileChanges) {
+    const scan = await scanLocalModifiedFiles(resolved, startMs, endMs);
+    modifiedFiles = scan.files;
+    scanTimedOut = scan.timedOut;
+  }
 
   return {
     workspacePath,
@@ -269,7 +378,37 @@ async function collectLocalWorkspace(
     commits,
     uncommittedFiles,
     modifiedFiles,
+    ...(scanTimedOut
+      ? {
+          warning:
+            '目录文件扫描达到超时上限，仅采集部分改动（若为网络/SSHFS 盘建议在设置中配置 SSH 远端映射）',
+        }
+      : {}),
   };
+}
+
+async function collectLocalWorkspace(
+  workspacePath: string,
+  startDate: string,
+  endDate: string,
+  options: { includeGitLogs: boolean; includeFileChanges: boolean },
+): Promise<WorkspaceActivitySnapshot> {
+  const fallback: WorkspaceActivitySnapshot = {
+    workspacePath,
+    accessMode: 'local',
+    isGitRepo: false,
+    commits: [],
+    uncommittedFiles: [],
+    modifiedFiles: [],
+    warning:
+      '目录采集超时已跳过（若为网络/SSHFS 挂载盘，建议在系统设置中配置 SSH 远端映射）',
+  };
+  const res = await withTimeout(
+    collectLocalWorkspaceInner(workspacePath, startDate, endDate, options),
+    LOCAL_WORKSPACE_TIMEOUT_MS,
+    fallback,
+  );
+  return res.value;
 }
 
 /**
@@ -470,15 +609,24 @@ export async function collectWorkspaceActivities(
     uniquePaths.push(trimmed);
   }
 
-  const results = await Promise.all(
-    uniquePaths.slice(0, 12).map(async (wp) => {
+  const limited = uniquePaths.slice(0, 12);
+  const results: WorkspaceActivitySnapshot[] = new Array(limited.length);
+  let cursor = 0;
+
+  const worker = async () => {
+    while (cursor < limited.length) {
+      const idx = cursor;
+      cursor += 1;
+      const wp = limited[idx]!;
       const sshTarget = translateToSshMount(wp, options.sshMountMappings);
-      if (sshTarget) {
-        return collectSshRemoteWorkspace(wp, sshTarget, startDate, endDate, options);
-      }
-      return collectLocalWorkspace(wp, startDate, endDate, options);
-    }),
-  );
+      results[idx] = sshTarget
+        ? await collectSshRemoteWorkspace(wp, sshTarget, startDate, endDate, options)
+        : await collectLocalWorkspace(wp, startDate, endDate, options);
+    }
+  };
+
+  const workerCount = Math.min(MAX_PARALLEL_WORKSPACES, limited.length);
+  await Promise.all(Array.from({ length: workerCount }, () => worker()));
 
   return results;
 }

@@ -5,6 +5,7 @@ import path from 'node:path';
 import { promisify } from 'node:util';
 import {
   DEFAULT_APP_SETTINGS,
+  WEEKLY_TO_5H_RATIOS,
   type AppSettings,
   type QuotaSnapshot,
   type QuotaWindow,
@@ -191,6 +192,14 @@ export function parseGoogleAgyOutput(
 
       const isPrimary =
         bucketId === 'gemini-5h' || (groupName === 'Gemini' && kind === '5h');
+      const weeklyTo5hRatio =
+        kind === 'weekly'
+          ? groupName === 'Gemini'
+            ? WEEKLY_TO_5H_RATIOS.googleAiProGemini
+            : groupName === 'Claude/GPT'
+              ? WEEKLY_TO_5H_RATIOS.googleAiProClaudeGpt
+              : undefined
+          : undefined;
 
       mappedBuckets.push({
         sortRank,
@@ -203,6 +212,7 @@ export function parseGoogleAgyOutput(
           usedPercent,
           resetsAt,
           windowSeconds,
+          ...(weeklyTo5hRatio !== undefined ? { weeklyTo5hRatio } : {}),
           ...(isPrimary ? { isPrimary: true } : {}),
         },
       });

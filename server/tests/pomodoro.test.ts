@@ -90,6 +90,8 @@ describe('Pomodoro REST API integration (isolated in-memory DB)', () => {
       autoStartWork: false,
       soundEnabled: true,
       desktopNotify: true,
+      strongAlertPopup: true,
+      bringToFront: true,
     });
   });
 
@@ -417,6 +419,8 @@ describe('Pomodoro REST API integration (isolated in-memory DB)', () => {
           breakMinutes: 10,
           autoStartBreak: true,
           soundEnabled: false,
+          strongAlertPopup: false,
+          bringToFront: true,
         },
       },
     });
@@ -428,6 +432,8 @@ describe('Pomodoro REST API integration (isolated in-memory DB)', () => {
       autoStartWork: false,
       soundEnabled: false,
       desktopNotify: true,
+      strongAlertPopup: false,
+      bringToFront: true,
     });
 
     const getRes = await ctx.app.inject({
@@ -461,6 +467,8 @@ describe('Pomodoro REST API integration (isolated in-memory DB)', () => {
       breakMinutes: 10,
       autoStartBreak: true,
       soundEnabled: false,
+      strongAlertPopup: false,
+      bringToFront: true,
     });
 
     const clampRes = await ctx.app.inject({

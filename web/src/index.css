@@ -119,3 +119,12 @@
 .animate-subtle-pulse {
   animation: subtle-pulse 1.8s ease-in-out infinite;
 }
+
+.app-drag-region {
+  -webkit-app-region: drag;
+  user-select: none;
+}
+
+.app-no-drag {
+  -webkit-app-region: no-drag;
+}

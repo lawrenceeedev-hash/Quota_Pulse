@@ -30,6 +30,52 @@ contextBridge.exposeInMainWorld('desktopApi', {
       String(body ?? ''),
       options ? { silent: Boolean(options.silent) } : undefined,
     ),
+  triggerPomodoroAlert: (
+    payload: unknown,
+    options?: { strongAlertPopup?: boolean; bringToFront?: boolean },
+  ) =>
+    ipcRenderer.invoke(
+      'pomodoro:trigger-alert',
+      payload,
+      options
+        ? {
+            strongAlertPopup:
+              options.strongAlertPopup !== undefined
+                ? Boolean(options.strongAlertPopup)
+                : undefined,
+            bringToFront:
+              options.bringToFront !== undefined
+                ? Boolean(options.bringToFront)
+                : undefined,
+          }
+        : undefined,
+    ),
+  dismissPomodoroAlert: () => ipcRenderer.invoke('pomodoro:dismiss-alert'),
+  getPendingPomodoroAlert: () => ipcRenderer.invoke('pomodoro:get-pending-alert'),
+  onPomodoroAlertData: (cb: (payload: unknown) => void) => {
+    const handler = (_e: Electron.IpcRendererEvent, payload: unknown) => cb(payload);
+    ipcRenderer.on('pomodoro:alert-data', handler);
+    return () => {
+      ipcRenderer.removeListener('pomodoro:alert-data', handler);
+    };
+  },
+  sendPomodoroAlertAction: (action: string, alertId: string) =>
+    ipcRenderer.invoke('pomodoro:alert-action', String(action ?? ''), String(alertId ?? '')),
+  onPomodoroAlertAction: (cb: (action: string, alertId: string) => void) => {
+    const handler = (
+      _e: Electron.IpcRendererEvent,
+      action: string,
+      alertId: string,
+    ) => cb(action, alertId);
+    ipcRenderer.on('pomodoro:alert-action', handler);
+    return () => {
+      ipcRenderer.removeListener('pomodoro:alert-action', handler);
+    };
+  },
+  setMusicWebviewDarkMode: (enabled: boolean) =>
+    ipcRenderer.invoke('music:set-webview-dark-mode', Boolean(enabled)),
+  getMusicWebviewDarkMode: () =>
+    ipcRenderer.invoke('music:get-webview-dark-mode'),
   onMiniModeChanged: (cb: (enabled: boolean) => void) => {
     const handler = (_e: Electron.IpcRendererEvent, enabled: boolean) => cb(Boolean(enabled));
     ipcRenderer.on('window:mini-mode-changed', handler);

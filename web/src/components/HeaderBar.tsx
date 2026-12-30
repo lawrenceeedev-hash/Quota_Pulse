@@ -196,11 +196,6 @@ export function HeaderBar({
           <span className="truncate text-[13.5px] font-semibold tracking-tight text-[#edf0f7]">
             QuotaPulse
           </span>
-          {!miniMode && (
-            <span className="hidden text-[11px] text-[#667085] sm:inline">
-              AI 额度监控 &amp; 任务调度
-            </span>
-          )}
         </div>
 
         <div

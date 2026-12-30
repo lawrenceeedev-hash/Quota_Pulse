@@ -8,6 +8,7 @@ import { QuotaBoard } from './components/QuotaBoard';
 import { TodoPanel } from './components/TodoPanel';
 import { SummaryView, type SummaryFocusTarget } from './components/SummaryView';
 import { MusicView } from './components/MusicView';
+import { PomodoroAlertCard } from './components/PomodoroAlertCard';
 import { ProviderModal } from './components/ProviderModal';
 import { SettingsModal } from './components/SettingsModal';
 import type { MusicLink, PomodoroSettings } from '@quota/shared';
@@ -357,6 +358,20 @@ export function App() {
       )}
 
       {/* Modals */}
+      {pomodoro.showInAppAlert && pomodoro.activeAlert && (
+        <div
+          className={`fixed inset-0 z-[70] flex items-center justify-center bg-black/75 backdrop-blur-sm ${
+            miniMode ? 'p-2' : 'p-4'
+          }`}
+        >
+          <PomodoroAlertCard
+            alert={pomodoro.activeAlert}
+            compact={miniMode}
+            onAction={pomodoro.handleAlertAction}
+          />
+        </div>
+      )}
+
       <ProviderModal
         open={providerModalOpen}
         providers={customProviders}

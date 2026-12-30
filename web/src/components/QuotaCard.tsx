@@ -7,11 +7,15 @@ import {
   ExternalLink,
   RefreshCw,
 } from 'lucide-react';
-import type {
-  AppSettings,
-  DailyUsagePoint,
-  QuotaSnapshot,
-  QuotaWindow,
+import {
+  WEEKLY_DAILY_5H_BUDGET,
+  WEEKLY_OVERFLOW_MIN_5H_UNITS,
+  evaluateWeekly5hPace,
+  type AppSettings,
+  type DailyUsagePoint,
+  type QuotaSnapshot,
+  type QuotaWindow,
+  type Weekly5hPaceInfo,
 } from '@quota/shared';
 import {
   CATEGORY_LABELS,
@@ -37,6 +41,28 @@ interface QuotaCardProps {
   settings: AppSettings;
   refreshing: boolean;
   onRefresh: (providerId: string) => void;
+}
+
+function buildWeeklyPaceTooltip(
+  pace: Weekly5hPaceInfo,
+  countdown: string,
+): string {
+  const ratioText = pace.ratio.toFixed(1);
+  const remText = pace.remaining5hUnits.toFixed(1);
+  const parts = [`满额周限额 ≈ ${ratioText} 个 5H`, `当前余量 ≈ ${remText} 个 5H`];
+  if (pace.remaining5hUnits + 1e-9 < WEEKLY_OVERFLOW_MIN_5H_UNITS) {
+    parts.push(`低于 ${WEEKLY_OVERFLOW_MIN_5H_UNITS} 个 5H 不触发预警`);
+  } else if (pace.available5hUnits !== null) {
+    const availText = pace.available5hUnits.toFixed(1);
+    const timePart = countdown ? `距重置 ${countdown}，` : '';
+    parts.push(
+      `${timePart}按每天 ${WEEKLY_DAILY_5H_BUDGET} 个 5H 约可消耗 ${availText} 个`,
+    );
+    if (pace.isOverflowRisk) {
+      parts.push('剩余额度超出预期消耗节奏，建议优先使用');
+    }
+  }
+  return parts.join(' · ');
 }
 
 function getProviderMonogram(name: string): string {
@@ -218,7 +244,14 @@ export function QuotaCard({
 
               {(snapshot.subtitle ||
                 (snapshot.urgency !== 'plenty' && snapshot.urgencyHint)) && (
-                <p className="mt-0.5 truncate text-[11.5px] text-[#737d91]">
+                <p
+                  title={
+                    snapshot.urgency !== 'plenty' && snapshot.urgencyHint
+                      ? snapshot.urgencyHint
+                      : snapshot.subtitle
+                  }
+                  className="mt-0.5 truncate text-[11.5px] text-[#737d91]"
+                >
                   {snapshot.urgency !== 'plenty' && snapshot.urgencyHint
                     ? snapshot.urgencyHint
                     : snapshot.subtitle}
@@ -276,6 +309,7 @@ export function QuotaCard({
               const textColor = getPercentTextClass(percent, warnThreshold, critThreshold);
               const countdown = formatCountdown(win.resetsAt, nowMs);
               const metric = formatWindowHeadlineMetric(win);
+              const weeklyPace = evaluateWeekly5hPace(win, nowMs);
 
               return (
                 <div key={win.id} className="space-y-1">
@@ -287,12 +321,32 @@ export function QuotaCard({
                       {win.isPrimary && (
                         <span className="h-1 w-1 shrink-0 rounded-full bg-emerald-400/80" />
                       )}
+                      {weeklyPace?.isOverflowRisk && (
+                        <span
+                          title={buildWeeklyPaceTooltip(weeklyPace, countdown)}
+                          className="shrink-0 rounded border border-amber-400/35 bg-amber-500/14 px-1 py-[0.5px] text-[10px] font-medium text-amber-300"
+                        >
+                          易用不完
+                        </span>
+                      )}
                     </div>
 
-                    <div className="flex shrink-0 items-center gap-2.5">
+                    <div className="flex shrink-0 items-center gap-2">
                       <span className={`font-mono-num font-semibold ${textColor}`}>
                         {metric.primaryText}
                       </span>
+                      {weeklyPace && (
+                        <span
+                          title={buildWeeklyPaceTooltip(weeklyPace, countdown)}
+                          className={`font-mono-num rounded px-1 py-[0.5px] text-[10.5px] ${
+                            weeklyPace.isOverflowRisk
+                              ? 'border border-amber-400/30 bg-amber-500/12 font-medium text-amber-300'
+                              : 'bg-white/[0.04] text-[#8b95a8]'
+                          }`}
+                        >
+                          ≈{weeklyPace.remaining5hUnits.toFixed(1)}×5H
+                        </span>
+                      )}
                       {metric.secondaryText && (
                         <span className="font-mono-num text-[11px] text-[#8b95a8]">
                           {metric.secondaryText}
@@ -389,6 +443,7 @@ export function QuotaCard({
                     warnThreshold,
                     critThreshold,
                   );
+                  const weeklyPace = evaluateWeekly5hPace(win, nowMs);
 
                   return (
                     <div
@@ -408,6 +463,22 @@ export function QuotaCard({
                               {formatAmount(win.limitAmount, win.unit)}
                             </span>
                           )}
+                        {weeklyPace && (
+                          <span
+                            title={buildWeeklyPaceTooltip(weeklyPace, countdown)}
+                            className={`ml-2 font-mono-num text-[10.5px] ${
+                              weeklyPace.isOverflowRisk
+                                ? 'text-amber-300'
+                                : 'text-[#8b95a8]'
+                            }`}
+                          >
+                            ≈{weeklyPace.remaining5hUnits.toFixed(1)} 个 5H
+                            {weeklyPace.isOverflowRisk &&
+                            weeklyPace.available5hUnits !== null
+                              ? ` (2/天仅够 ${weeklyPace.available5hUnits.toFixed(1)})`
+                              : ''}
+                          </span>
+                        )}
                       </div>
 
                       <div className="flex shrink-0 items-center gap-2.5 font-mono-num">

@@ -1,11 +1,13 @@
 import { useEffect, useMemo, useState } from 'react';
 import {
+  AppWindow,
   Bell,
   ChevronDown,
   ChevronUp,
   Coffee,
   Flame,
   Minus,
+  MonitorUp,
   Pause,
   Play,
   Plus,
@@ -598,6 +600,32 @@ export function PomodoroPanel({
                   <label className="inline-flex cursor-pointer items-center gap-1.5">
                     <input
                       type="checkbox"
+                      checked={settings.strongAlertPopup !== false}
+                      onChange={(e) =>
+                        void applyPatch({ strongAlertPopup: e.target.checked })
+                      }
+                      className="h-3.5 w-3.5 accent-rose-500"
+                    />
+                    <MonitorUp className="h-3 w-3 text-rose-300" />
+                    <span>屏幕中央弹窗</span>
+                  </label>
+
+                  <label className="inline-flex cursor-pointer items-center gap-1.5">
+                    <input
+                      type="checkbox"
+                      checked={settings.bringToFront !== false}
+                      onChange={(e) =>
+                        void applyPatch({ bringToFront: e.target.checked })
+                      }
+                      className="h-3.5 w-3.5 accent-rose-500"
+                    />
+                    <AppWindow className="h-3 w-3 text-sky-300" />
+                    <span>强制拉回窗口</span>
+                  </label>
+
+                  <label className="inline-flex cursor-pointer items-center gap-1.5">
+                    <input
+                      type="checkbox"
                       checked={settings.desktopNotify}
                       onChange={(e) =>
                         void applyPatch({ desktopNotify: e.target.checked })
@@ -633,12 +661,28 @@ export function PomodoroPanel({
                   </label>
                 </div>
 
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-1.5">
                   {pomodoro.phase !== 'idle' && (
                     <span className="text-[10.5px] text-[#7c8599]">
                       新时长将于下轮生效
                     </span>
                   )}
+                  <button
+                    type="button"
+                    onClick={() => pomodoro.previewAlert('work')}
+                    title="预览工作结束的屏幕中央强提醒弹窗"
+                    className="rounded border border-rose-500/30 bg-rose-500/10 px-2 py-0.5 text-[10.5px] text-rose-200 transition hover:bg-rose-500/20"
+                  >
+                    预览工作结束
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => pomodoro.previewAlert('break')}
+                    title="预览休息结束的屏幕中央强提醒弹窗"
+                    className="rounded border border-sky-500/30 bg-sky-500/10 px-2 py-0.5 text-[10.5px] text-sky-200 transition hover:bg-sky-500/20"
+                  >
+                    预览休息结束
+                  </button>
                   <button
                     type="button"
                     onClick={() =>

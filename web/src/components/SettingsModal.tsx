@@ -434,6 +434,30 @@ export function SettingsModal({
               <label className="flex cursor-pointer items-center gap-2">
                 <input
                   type="checkbox"
+                  checked={draft.pomodoro.strongAlertPopup !== false}
+                  onChange={(e) =>
+                    updatePomodoro({ strongAlertPopup: e.target.checked })
+                  }
+                  className="h-3.5 w-3.5 accent-rose-500"
+                />
+                <span>结束时在屏幕正中央弹出置顶强提醒</span>
+              </label>
+
+              <label className="flex cursor-pointer items-center gap-2">
+                <input
+                  type="checkbox"
+                  checked={draft.pomodoro.bringToFront !== false}
+                  onChange={(e) =>
+                    updatePomodoro({ bringToFront: e.target.checked })
+                  }
+                  className="h-3.5 w-3.5 accent-rose-500"
+                />
+                <span>结束时强制拉回主窗口并闪烁提醒</span>
+              </label>
+
+              <label className="flex cursor-pointer items-center gap-2">
+                <input
+                  type="checkbox"
                   checked={draft.pomodoro.desktopNotify}
                   onChange={(e) =>
                     updatePomodoro({ desktopNotify: e.target.checked })

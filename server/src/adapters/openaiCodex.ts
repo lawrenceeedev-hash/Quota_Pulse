@@ -3,6 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import {
   DEFAULT_APP_SETTINGS,
+  WEEKLY_TO_5H_RATIOS,
   type AppSettings,
   type QuotaSnapshot,
   type QuotaWindow,
@@ -179,6 +180,9 @@ export function parseOpenAICodexResponse(
     now,
   );
   if (secondary) {
+    if (primary?.kind === '5h' && secondary.kind === 'weekly') {
+      secondary.weeklyTo5hRatio = WEEKLY_TO_5H_RATIOS.openaiPlus;
+    }
     windows.push(secondary);
   }
 
