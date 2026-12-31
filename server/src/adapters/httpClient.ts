@@ -155,6 +155,7 @@ function fetchViaHttpProxy(
     const proxyRequester = isHttpsProxy ? https.request : http.request;
 
     let settled = false;
+    let responseStarted = false;
     let activeCleanup: (() => void) | null = null;
 
     const finishResolve = (res: AdapterFetchResponse) => {
@@ -184,6 +185,7 @@ function fetchViaHttpProxy(
         : undefined;
 
     const handleIncoming = (res: http.IncomingMessage) => {
+      responseStarted = true;
       const status = res.statusCode ?? 0;
       if (status >= 300 && status < 400) {
         res.resume();
@@ -334,7 +336,7 @@ function fetchViaHttpProxy(
 
           httpsReq.on('error', finishReject);
           httpsReq.on('close', () => {
-            if (!settled) {
+            if (!settled && !responseStarted) {
               finishReject(new Error('socket hang up'));
             }
           });
@@ -442,7 +444,6 @@ function delayWithSignal(ms: number, signal?: AbortSignal): Promise<void> {
       signal?.removeEventListener('abort', onAbort);
       resolve();
     }, ms);
-    timer.unref?.();
     signal?.addEventListener('abort', onAbort, { once: true });
   });
 }
