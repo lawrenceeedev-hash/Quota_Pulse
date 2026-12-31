@@ -135,7 +135,15 @@ function fetchViaHttpProxy(
       return;
     }
 
-    const headers: Record<string, string> = { ...(init?.headers ?? {}) };
+    const headers: Record<string, string> = {};
+    for (const [k, v] of Object.entries(init?.headers ?? {})) {
+      if (k.toLowerCase() !== 'connection') {
+        headers[k] = v;
+      }
+    }
+    // Always use isolated short-lived sockets through HTTP proxies to prevent
+    // Node's globalAgent keep-alive pool from reusing half-open/stale tunnels.
+    headers['Connection'] = 'close';
     const method = init?.method ?? 'GET';
     const bodyBuf =
       init?.body !== undefined ? Buffer.from(init.body, 'utf8') : null;
@@ -153,6 +161,7 @@ function fetchViaHttpProxy(
       if (settled) return;
       settled = true;
       signal?.removeEventListener('abort', onAbort);
+      activeCleanup?.();
       resolve(res);
     };
     const finishReject = (err: unknown) => {
@@ -208,10 +217,22 @@ function fetchViaHttpProxy(
           },
         });
       });
+      res.on('aborted', () => {
+        finishReject(new Error('socket hang up'));
+      });
+      res.on('close', () => {
+        if (!settled && !res.complete) {
+          finishReject(new Error('socket hang up'));
+        }
+      });
       res.on('error', finishReject);
     };
 
     try {
+      const proxyAgent = isHttpsProxy
+        ? new https.Agent({ keepAlive: false })
+        : new http.Agent({ keepAlive: false });
+
       if (target.protocol === 'http:') {
         const reqHeaders: Record<string, string> = {
           ...headers,
@@ -225,10 +246,14 @@ function fetchViaHttpProxy(
             method,
             path: target.toString(),
             headers: reqHeaders,
+            agent: proxyAgent,
           },
           handleIncoming,
         );
-        activeCleanup = () => req.destroy();
+        activeCleanup = () => {
+          req.destroy();
+          proxyAgent.destroy();
+        };
         req.on('error', finishReject);
         if (bodyBuf) req.write(bodyBuf);
         req.end();
@@ -239,20 +264,30 @@ function fetchViaHttpProxy(
       const targetPort = Number(target.port) || 443;
       const connectHeaders: Record<string, string> = {
         Host: `${target.hostname}:${targetPort}`,
+        Connection: 'close',
       };
       if (proxyAuth) connectHeaders['Proxy-Authorization'] = proxyAuth;
 
+      let tunnelEstablished = false;
       const connectReq = proxyRequester({
         host: proxy.hostname,
         port: proxyPort,
         method: 'CONNECT',
         path: `${target.hostname}:${targetPort}`,
         headers: connectHeaders,
+        agent: false,
       });
-      activeCleanup = () => connectReq.destroy();
+      activeCleanup = () => {
+        connectReq.destroy();
+        proxyAgent.destroy();
+      };
 
       connectReq.on('connect', (connectRes, socket) => {
-        activeCleanup = () => socket.destroy();
+        tunnelEstablished = true;
+        activeCleanup = () => {
+          socket.destroy();
+          proxyAgent.destroy();
+        };
 
         if (connectRes.statusCode !== 200) {
           socket.destroy();
@@ -263,14 +298,19 @@ function fetchViaHttpProxy(
         }
 
         try {
-          const tlsSocket = tls.connect({
-            socket,
-            servername: target.hostname,
-          });
-          activeCleanup = () => {
-            tlsSocket.destroy();
-            socket.destroy();
-          };
+          let tlsSocket: tls.TLSSocket | null = null;
+          class TunnelHttpsAgent extends https.Agent {
+            override createConnection(): tls.TLSSocket {
+              tlsSocket = tls.connect({
+                socket,
+                servername: target.hostname,
+                ALPNProtocols: ['http/1.1'],
+              });
+              tlsSocket.on('error', finishReject);
+              return tlsSocket;
+            }
+          }
+          const tunnelAgent = new TunnelHttpsAgent({ keepAlive: false });
 
           const httpsReq = https.request(
             {
@@ -279,19 +319,26 @@ function fetchViaHttpProxy(
               path: `${target.pathname}${target.search}`,
               method,
               headers,
-              createConnection: () => tlsSocket,
+              agent: tunnelAgent,
             },
             handleIncoming,
           );
 
           activeCleanup = () => {
             httpsReq.destroy();
-            tlsSocket.destroy();
+            tlsSocket?.destroy();
             socket.destroy();
+            tunnelAgent.destroy();
+            proxyAgent.destroy();
           };
 
           httpsReq.on('error', finishReject);
-          tlsSocket.on('error', finishReject);
+          httpsReq.on('close', () => {
+            if (!settled) {
+              finishReject(new Error('socket hang up'));
+            }
+          });
+          socket.on('error', finishReject);
           if (bodyBuf) httpsReq.write(bodyBuf);
           httpsReq.end();
         } catch (err) {
@@ -299,6 +346,11 @@ function fetchViaHttpProxy(
         }
       });
 
+      connectReq.on('close', () => {
+        if (!tunnelEstablished && !settled) {
+          finishReject(new Error('Proxy connection closed before CONNECT'));
+        }
+      });
       connectReq.on('error', finishReject);
       connectReq.end();
     } catch (err) {
@@ -343,15 +395,63 @@ async function wrapStandardFetchResponse(
   };
 }
 
-export async function adapterFetch(
+const RETRY_DELAYS_MS = [400, 1000] as const;
+
+function isRetryableTransportError(err: unknown, signal?: AbortSignal): boolean {
+  if (signal?.aborted) return false;
+  const parts: string[] = [];
+  if (err instanceof Error) {
+    parts.push(err.name, err.message);
+    const cause = (err as { cause?: unknown }).cause;
+    if (cause instanceof Error) {
+      parts.push(cause.name, cause.message);
+    }
+    const code = (err as { code?: unknown }).code ?? (cause as { code?: unknown } | undefined)?.code;
+    if (typeof code === 'string') parts.push(code);
+  } else if (typeof err === 'string') {
+    parts.push(err);
+  }
+  const text = parts.join(' ').toLowerCase();
+  if (!text) return false;
+  if (text.includes('重定向') || text.includes('超过 2mb')) return false;
+  return (
+    text.includes('socket hang up') ||
+    text.includes('econnreset') ||
+    text.includes('epipe') ||
+    text.includes('etimedout') ||
+    text.includes('econnrefused') ||
+    text.includes('und_err_socket') ||
+    text.includes('other side closed') ||
+    text.includes('proxy connection closed') ||
+    text.includes('aborted') ||
+    text.includes('fetch failed')
+  );
+}
+
+function delayWithSignal(ms: number, signal?: AbortSignal): Promise<void> {
+  return new Promise((resolve, reject) => {
+    if (signal?.aborted) {
+      reject(signal.reason ?? new Error('Request aborted'));
+      return;
+    }
+    const onAbort = () => {
+      clearTimeout(timer);
+      reject(signal?.reason ?? new Error('Request aborted'));
+    };
+    const timer = setTimeout(() => {
+      signal?.removeEventListener('abort', onAbort);
+      resolve();
+    }, ms);
+    timer.unref?.();
+    signal?.addEventListener('abort', onAbort, { once: true });
+  });
+}
+
+async function performSingleFetch(
   url: string,
+  target: URL,
   init?: AdapterFetchInit,
 ): Promise<AdapterFetchResponse> {
-  if (customFetchImpl) {
-    return customFetchImpl(url, init);
-  }
-
-  const target = new URL(url);
   const proxy = await resolveProxyUrl(target);
   if (proxy) {
     return fetchViaHttpProxy(target, proxy, init);
@@ -365,4 +465,35 @@ export async function adapterFetch(
     redirect: 'manual',
   });
   return wrapStandardFetchResponse(res);
+}
+
+export async function adapterFetch(
+  url: string,
+  init?: AdapterFetchInit,
+): Promise<AdapterFetchResponse> {
+  if (customFetchImpl) {
+    return customFetchImpl(url, init);
+  }
+
+  const target = new URL(url);
+  const method = (init?.method ?? 'GET').toUpperCase();
+  const canRetry = method === 'GET' || method === 'HEAD';
+  const maxAttempts = canRetry ? 1 + RETRY_DELAYS_MS.length : 1;
+
+  let lastErr: unknown;
+  for (let attempt = 0; attempt < maxAttempts; attempt++) {
+    try {
+      return await performSingleFetch(url, target, init);
+    } catch (err) {
+      lastErr = err;
+      const hasMore = attempt + 1 < maxAttempts;
+      if (!hasMore || !isRetryableTransportError(err, init?.signal)) {
+        throw err;
+      }
+      // Invalidate cached Windows system proxy in case proxy app restarted or toggled
+      cachedWinProxy = null;
+      await delayWithSignal(RETRY_DELAYS_MS[attempt] ?? 500, init?.signal);
+    }
+  }
+  throw lastErr;
 }

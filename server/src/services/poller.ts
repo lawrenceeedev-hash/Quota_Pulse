@@ -11,11 +11,14 @@ import type { ProviderStore } from './providerStore.js';
 export type PollerListener = (snapshots: QuotaSnapshot[]) => void;
 
 const HISTORY_RECORD_INTERVAL_MS = 15 * 60 * 1000;
+const ERROR_RETRY_DELAYS_MS = [8_000, 20_000, 45_000] as const;
 
 export class QuotaPoller {
   private adapters = new Map<string, QuotaAdapter>();
   private snapshots = new Map<string, QuotaSnapshot>();
   private timers = new Map<string, NodeJS.Timeout>();
+  private retryTimers = new Map<string, NodeJS.Timeout>();
+  private consecutiveFailures = new Map<string, number>();
   private inFlight = new Map<string, Promise<QuotaSnapshot>>();
   private inFlightControllers = new Map<string, AbortController>();
   private lastHistoryRecorded = new Map<string, number>();
@@ -69,6 +72,11 @@ export class QuotaPoller {
       clearInterval(timer);
     }
     this.timers.clear();
+    for (const timer of this.retryTimers.values()) {
+      clearTimeout(timer);
+    }
+    this.retryTimers.clear();
+    this.consecutiveFailures.clear();
     for (const controller of this.inFlightControllers.values()) {
       controller.abort();
     }
@@ -82,6 +90,11 @@ export class QuotaPoller {
       clearInterval(timer);
     }
     this.timers.clear();
+    for (const timer of this.retryTimers.values()) {
+      clearTimeout(timer);
+    }
+    this.retryTimers.clear();
+    this.consecutiveFailures.clear();
     for (const controller of this.inFlightControllers.values()) {
       controller.abort();
     }
@@ -152,6 +165,7 @@ export class QuotaPoller {
       return existingPromise;
     }
 
+    this.clearRetryTimer(providerId);
     const controller = new AbortController();
     const version = this.configVersion;
     const task = this.executeFetch(adapter, version, controller.signal).finally(() => {
@@ -177,6 +191,35 @@ export class QuotaPoller {
     return adapter.fetchQuota({ settings });
   }
 
+  private clearRetryTimer(providerId: string): void {
+    const existing = this.retryTimers.get(providerId);
+    if (existing) {
+      clearTimeout(existing);
+      this.retryTimers.delete(providerId);
+    }
+  }
+
+  private scheduleFailureRetry(providerId: string, version: number): number | null {
+    if (!this.running) return null;
+    const failureIdx = this.consecutiveFailures.get(providerId) ?? 0;
+    if (failureIdx >= ERROR_RETRY_DELAYS_MS.length) {
+      return null;
+    }
+    const delayMs = ERROR_RETRY_DELAYS_MS[failureIdx] ?? 15_000;
+    this.consecutiveFailures.set(providerId, failureIdx + 1);
+    this.clearRetryTimer(providerId);
+    const timer = setTimeout(() => {
+      this.retryTimers.delete(providerId);
+      if (!this.running || version !== this.configVersion || !this.adapters.has(providerId)) {
+        return;
+      }
+      void this.refreshOne(providerId);
+    }, delayMs);
+    timer.unref?.();
+    this.retryTimers.set(providerId, timer);
+    return delayMs;
+  }
+
   private async executeFetch(
     adapter: QuotaAdapter,
     version: number,
@@ -192,13 +235,13 @@ export class QuotaPoller {
       const snap = await adapter.fetchQuota({ settings, signal });
       const latencyMs = Date.now() - startedAt;
       const now = new Date();
-      const nextRefreshAt = new Date(now.getTime() + intervalSec * 1000).toISOString();
+      let nextRefreshAt = new Date(now.getTime() + intervalSec * 1000).toISOString();
 
       let finalSnap: QuotaSnapshot;
       if (
         snap.status === 'error' &&
         previous &&
-        previous.status === 'ok' &&
+        (previous.status === 'ok' || previous.status === 'degraded') &&
         previous.windows.length > 0
       ) {
         finalSnap = {
@@ -221,13 +264,31 @@ export class QuotaPoller {
         return finalSnap;
       }
 
+      if (finalSnap.status === 'error' || finalSnap.status === 'degraded') {
+        const retryMs = this.scheduleFailureRetry(adapter.id, version);
+        if (retryMs !== null) {
+          nextRefreshAt = new Date(now.getTime() + retryMs).toISOString();
+          finalSnap = { ...finalSnap, nextRefreshAt };
+        }
+      } else {
+        this.clearRetryTimer(adapter.id);
+        this.consecutiveFailures.delete(adapter.id);
+      }
+
       this.snapshots.set(adapter.id, finalSnap);
       this.maybeRecordHistory(finalSnap);
       this.emit();
       return finalSnap;
     } catch (err) {
       const message = sanitizeErrorMessage(err);
-      const nextRefreshAt = new Date(Date.now() + intervalSec * 1000).toISOString();
+      const now = new Date();
+      let nextRefreshAt = new Date(now.getTime() + intervalSec * 1000).toISOString();
+      if (version === this.configVersion && this.adapters.has(adapter.id)) {
+        const retryMs = this.scheduleFailureRetry(adapter.id, version);
+        if (retryMs !== null) {
+          nextRefreshAt = new Date(now.getTime() + retryMs).toISOString();
+        }
+      }
       const fallback: QuotaSnapshot =
         previous && previous.windows.length > 0
           ? {
@@ -249,7 +310,7 @@ export class QuotaPoller {
               stale: false,
               urgency: 'unknown',
               windows: [],
-              fetchedAt: new Date().toISOString(),
+              fetchedAt: now.toISOString(),
               nextRefreshAt,
               error: message,
             };
