@@ -584,8 +584,34 @@ export interface DashboardPayload {
   serverTime: string;
 }
 
+export interface NativeMusicPlayerRect {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  dpr?: number;
+}
+
+export interface NativeMusicPlayerBridge {
+  load(
+    url: string,
+    options?: { darkMode?: boolean; muted?: boolean },
+  ): Promise<void>;
+  stop(): Promise<void>;
+  setVisible(visible: boolean): Promise<void>;
+  setBounds(rect: NativeMusicPlayerRect): Promise<void>;
+  goBack(): Promise<void>;
+  goForward(): Promise<void>;
+  reload(): Promise<void>;
+  setMuted(muted: boolean): Promise<void>;
+  setDarkMode(enabled: boolean): Promise<boolean>;
+  onLoadingChanged?(cb: (loading: boolean) => void): () => void;
+}
+
 export interface DesktopApiBridge {
   isElectron: boolean;
+  isNativeWebView2?: boolean;
+  musicPlayer?: NativeMusicPlayerBridge;
   setAlwaysOnTop(enabled: boolean): Promise<boolean>;
   getAlwaysOnTop(): Promise<boolean>;
   setMiniMode(enabled: boolean): Promise<boolean>;

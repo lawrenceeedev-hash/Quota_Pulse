@@ -1,6 +1,8 @@
-# QuotaPulse — AI 订阅额度实时监控 × TODO 任务调度桌面端
+# QuotaPulse 2.0 — AI 订阅额度实时监控 × TODO 任务调度桌面端
 
-一款基于 **Electron + Node.js (TypeScript) + React + SQLite** 的本地隐私优先桌面工具，用于实时监控多个 AI 订阅平台的剩余额度与刷新倒计时，并与 **TODO List** 深度联动，帮助你在合适的时间把额度分配到最匹配的任务上。
+一款基于 **C# (.NET) 原生 WebView2 桌面壳 + Node.js (TypeScript) + React + SQLite** 的轻量、本地隐私优先桌面工具，用于实时监控多个 AI 订阅平台的剩余额度与刷新倒计时，并与 **TODO List**、**番茄钟**、**工作总结**与**背景播放**深度联动。
+
+> 相比 v1 Electron 架构，2.0 复用 Windows 系统内置 Edge WebView2 运行时，移除独立 Chromium 内核打包与常驻开销；内置音乐/视频网页播放器采用按需创建的独立 WebView2 控件，停止播放即销毁释放内存，同时 100% 保留原有前后端逻辑与桌面体验。
 
 ## 核心能力
 
@@ -30,12 +32,17 @@
 
 ## 启动方式
 
+前置环境：Windows 10/11（内置 WebView2 Runtime）、Node.js ≥ 22、.NET SDK（仅构建桌面壳时需要）。
+
 ```powershell
-# 1. 构建全部工作区（shared / server / web / desktop）
+# 1. 构建全部工作区（shared / server / web / desktop-native）
 npm run build
 
-# 2. 启动 Electron 桌面应用（或直接双击根目录 start-desktop.bat）
+# 2. 启动 QuotaPulse 2.0 原生桌面应用（或直接双击根目录 start-desktop.bat）
 npm run start:desktop
+
+# 3. 输出轻量发布目录（release/win-x64）
+npm run publish:win
 ```
 
 ### 开发与测试命令

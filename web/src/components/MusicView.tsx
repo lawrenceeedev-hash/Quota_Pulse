@@ -93,8 +93,11 @@ export function MusicView({
   const [editUrl, setEditUrl] = useState('');
   const [editTag, setEditTag] = useState('');
 
-  // Embedded webview player state
+  // Embedded webview player state (Electron <webview> or Native WebView2 child control)
+  const nativePlayer = window.desktopApi?.musicPlayer;
+  const isNativeWebView2 = Boolean(nativePlayer);
   const webviewRef = useRef<ElectronWebviewElement | null>(null);
+  const nativeHostRef = useRef<HTMLDivElement | null>(null);
   const [muted, setMuted] = useState(false);
   const [hideVisual, setHideVisual] = useState(false);
   const [playerLoading, setPlayerLoading] = useState(false);
@@ -102,13 +105,105 @@ export function MusicView({
     readStoredWebviewDarkMode,
   );
 
-  // Sync persisted webview dark mode preference to Electron main process
+  // Sync persisted webview dark mode preference to desktop host process
   useEffect(() => {
+    if (nativePlayer) {
+      void nativePlayer.setDarkMode(webviewDarkMode).catch(() => {});
+      return;
+    }
     if (!isElectron || !window.desktopApi?.setMusicWebviewDarkMode) return;
     void window.desktopApi
       .setMusicWebviewDarkMode(webviewDarkMode)
       .catch(() => {});
-  }, [isElectron, webviewDarkMode]);
+  }, [isElectron, nativePlayer, webviewDarkMode]);
+
+  // Native WebView2 child player lifecycle: load on activeLink change, stop on unmount/clear
+  useEffect(() => {
+    if (!nativePlayer) return;
+    if (!activeLink) {
+      setPlayerLoading(false);
+      void nativePlayer.stop().catch(() => {});
+      return;
+    }
+    setPlayerLoading(true);
+    void nativePlayer
+      .load(activeLink.url, { darkMode: webviewDarkMode, muted })
+      .catch(() => {
+        setPlayerLoading(false);
+      });
+  }, [activeLink?.id, activeLink?.url, nativePlayer]);
+
+  // Subscribe to native WebView2 loading state & clean up on unmount
+  useEffect(() => {
+    if (!nativePlayer) return;
+    const unsub = nativePlayer.onLoadingChanged?.((isLoading) => {
+      setPlayerLoading(isLoading);
+    });
+    return () => {
+      unsub?.();
+      void nativePlayer.stop().catch(() => {});
+    };
+  }, [nativePlayer]);
+
+  // Sync native WebView2 visibility & exact bounding box with the right-hand placeholder surface
+  const shouldShowNativeSurface = Boolean(
+    isNativeWebView2 && activeLink && visible && !hideVisual,
+  );
+
+  useEffect(() => {
+    if (!nativePlayer) return;
+    if (!shouldShowNativeSurface) {
+      void nativePlayer.setVisible(false).catch(() => {});
+      return;
+    }
+
+    let rafId: number | null = null;
+    const pushBounds = () => {
+      const el = nativeHostRef.current;
+      if (!el) return;
+      const rect = el.getBoundingClientRect();
+      if (rect.width < 2 || rect.height < 2) {
+        void nativePlayer.setVisible(false).catch(() => {});
+        return;
+      }
+      void nativePlayer
+        .setBounds({
+          x: rect.left,
+          y: rect.top,
+          width: rect.width,
+          height: rect.height,
+          dpr: window.devicePixelRatio || 1,
+        })
+        .catch(() => {});
+      void nativePlayer.setVisible(true).catch(() => {});
+    };
+
+    const scheduleBounds = () => {
+      if (rafId !== null) window.cancelAnimationFrame(rafId);
+      rafId = window.requestAnimationFrame(() => {
+        rafId = null;
+        pushBounds();
+      });
+    };
+
+    scheduleBounds();
+    const el = nativeHostRef.current;
+    const ro =
+      el && typeof ResizeObserver !== 'undefined'
+        ? new ResizeObserver(() => scheduleBounds())
+        : null;
+    if (el && ro) ro.observe(el);
+    window.addEventListener('resize', scheduleBounds);
+    window.addEventListener('scroll', scheduleBounds, true);
+
+    return () => {
+      if (rafId !== null) window.cancelAnimationFrame(rafId);
+      ro?.disconnect();
+      window.removeEventListener('resize', scheduleBounds);
+      window.removeEventListener('scroll', scheduleBounds, true);
+      void nativePlayer.setVisible(false).catch(() => {});
+    };
+  }, [nativePlayer, shouldShowNativeSurface, activeLink?.id]);
 
   const loadLinks = useCallback(async () => {
     try {
@@ -127,6 +222,7 @@ export function MusicView({
 
   // Attach Electron webview loading events
   useEffect(() => {
+    if (isNativeWebView2) return;
     const wv = webviewRef.current;
     if (!wv || !isElectron) return;
     const onStart = () => setPlayerLoading(true);
@@ -144,7 +240,7 @@ export function MusicView({
       wv.removeEventListener('did-start-loading', onStart);
       wv.removeEventListener('did-stop-loading', onStop);
     };
-  }, [activeLink?.id, isElectron, muted]);
+  }, [activeLink?.id, isElectron, isNativeWebView2, muted]);
 
   const allTags = useMemo(() => {
     const set = new Set<string>(['全部', ...PRESET_TAGS]);
@@ -261,6 +357,10 @@ export function MusicView({
   const handleToggleMute = () => {
     const next = !muted;
     setMuted(next);
+    if (nativePlayer) {
+      void nativePlayer.setMuted(next).catch(() => {});
+      return;
+    }
     try {
       webviewRef.current?.setAudioMuted(next);
     } catch {
@@ -568,7 +668,11 @@ export function MusicView({
                   <>
                     <button
                       type="button"
-                      onClick={() => webviewRef.current?.goBack()}
+                      onClick={() =>
+                        nativePlayer
+                          ? void nativePlayer.goBack().catch(() => {})
+                          : webviewRef.current?.goBack()
+                      }
                       title="后退"
                       className="inline-flex h-7 w-7 items-center justify-center rounded-md border border-white/[0.08] bg-[#15181f] text-[#98a2b3] hover:border-white/[0.18] hover:text-white"
                     >
@@ -576,7 +680,11 @@ export function MusicView({
                     </button>
                     <button
                       type="button"
-                      onClick={() => webviewRef.current?.goForward()}
+                      onClick={() =>
+                        nativePlayer
+                          ? void nativePlayer.goForward().catch(() => {})
+                          : webviewRef.current?.goForward()
+                      }
                       title="前进"
                       className="inline-flex h-7 w-7 items-center justify-center rounded-md border border-white/[0.08] bg-[#15181f] text-[#98a2b3] hover:border-white/[0.18] hover:text-white"
                     >
@@ -584,7 +692,11 @@ export function MusicView({
                     </button>
                     <button
                       type="button"
-                      onClick={() => webviewRef.current?.reload()}
+                      onClick={() =>
+                        nativePlayer
+                          ? void nativePlayer.reload().catch(() => {})
+                          : webviewRef.current?.reload()
+                      }
                       title="刷新页面"
                       className="inline-flex h-7 w-7 items-center justify-center rounded-md border border-white/[0.08] bg-[#15181f] text-[#98a2b3] hover:border-white/[0.18] hover:text-white"
                     >
@@ -675,7 +787,41 @@ export function MusicView({
 
             {/* Player surface (kept mounted even when hideVisual is true so audio never interrupts) */}
             <div className="relative min-h-0 flex-1 bg-[#0b0d11]">
-              {isElectron ? (
+              {isNativeWebView2 ? (
+                <>
+                  <div
+                    ref={nativeHostRef}
+                    className={
+                      hideVisual
+                        ? 'pointer-events-none absolute inset-0 h-full w-full bg-[#0d0f13] opacity-0'
+                        : 'flex h-full w-full items-center justify-center bg-[#0d0f13] text-[12px] text-[#667085]'
+                    }
+                  >
+                    {!hideVisual && playerLoading ? '正在加载内置网页播放器…' : null}
+                  </div>
+                  {hideVisual && (
+                    <div className="relative z-10 flex h-full flex-col items-center justify-center p-6 text-center">
+                      <div className="mb-3 flex h-12 w-12 items-center justify-center rounded-2xl border border-sky-500/30 bg-sky-500/10 text-sky-400">
+                        <Headphones className="h-5 w-5" />
+                      </div>
+                      <p className="text-[14px] font-semibold text-[#edf0f7]">
+                        正在后台背景播放：{activeLink.title}
+                      </p>
+                      <p className="mt-1 text-[12px] text-[#7c8599]">
+                        视频画面已隐藏，音频持续播放中。如需登录账号、切集或点播播放按钮，点击「显示画面」即可操作。
+                      </p>
+                      <button
+                        type="button"
+                        onClick={() => setHideVisual(false)}
+                        className="mt-4 inline-flex items-center gap-1.5 rounded-md border border-sky-500/35 bg-sky-500/15 px-3 py-1.5 text-[12px] font-medium text-sky-200 hover:bg-sky-500/25"
+                      >
+                        <Eye className="h-3.5 w-3.5" />
+                        显示网页画面
+                      </button>
+                    </div>
+                  )}
+                </>
+              ) : isElectron ? (
                 <>
                   <webview
                     key={activeLink.id}

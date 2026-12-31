@@ -20,24 +20,39 @@ const currentDirname = currentFilename
   : process.cwd();
 
 async function main(): Promise<void> {
-  const port = Number(process.env.PORT ?? 47890);
+  const preferredPort = Number(process.env.QUOTA_PORT ?? process.env.PORT ?? 47890);
   const host = '127.0.0.1';
   const projectRoot = path.resolve(currentDirname, '..', '..');
+  const appBaseDir = process.env.QUOTA_APP_BASE_DIR ?? projectRoot;
   const dbPath =
-    process.env.QUOTA_DB_PATH ?? path.join(projectRoot, 'data', 'app.db');
+    process.env.QUOTA_DB_PATH ?? path.join(appBaseDir, 'data', 'app.db');
   const staticDir =
     process.env.QUOTA_STATIC_DIR ?? path.join(projectRoot, 'web', 'dist');
 
-  const ctx = await createAppServer({ dbPath, staticDir });
-  await ctx.app.listen({ port, host });
-  console.log(`[quota-server] listening on http://${host}:${port}`);
+  const ctx = await createAppServer({ dbPath, staticDir, appBaseDir });
+  let address: string;
+  try {
+    address = await ctx.app.listen({ port: preferredPort, host });
+  } catch {
+    address = await ctx.app.listen({ port: 0, host });
+  }
+  console.log(`[quota-server] READY ${address}`);
+  console.log(`[quota-server] listening on ${address}`);
 
+  let shuttingDown = false;
   const shutdown = async () => {
+    if (shuttingDown) return;
+    shuttingDown = true;
     await ctx.closeAll();
     process.exit(0);
   };
   process.on('SIGINT', () => void shutdown());
   process.on('SIGTERM', () => void shutdown());
+  if (process.env.QUOTA_EXIT_ON_STDIN_CLOSE === '1') {
+    process.stdin.resume();
+    process.stdin.on('end', () => void shutdown());
+    process.stdin.on('close', () => void shutdown());
+  }
 }
 
 const isDirectEntry =

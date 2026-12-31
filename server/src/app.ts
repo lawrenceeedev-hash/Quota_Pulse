@@ -176,8 +176,17 @@ export async function createAppServer(
     broadcastDashboard();
   });
 
-  const unsubScheduler = summaryScheduler.subscribe(() => {
+  const unsubScheduler = summaryScheduler.subscribe((event) => {
     broadcastDashboard();
+    if (
+      sseClients.size > 0 &&
+      (event.type === 'generated' || event.type === 'missed_reminder')
+    ) {
+      const chunk = `event: summary_event\ndata: ${JSON.stringify(event)}\n\n`;
+      for (const res of Array.from(sseClients)) {
+        writeSseChunk(res, chunk);
+      }
+    }
   });
 
   const keepaliveTimer = setInterval(() => {

@@ -349,7 +349,13 @@ export function App() {
       {/* Keep MusicView mounted while playing (even in mini mode!) so background audio persists */}
       {(activeTab === 'music' || activeMusicLink !== null) && (
         <MusicView
-          visible={!miniMode && activeTab === 'music'}
+          visible={
+            !miniMode &&
+            activeTab === 'music' &&
+            !providerModalOpen &&
+            !settingsModalOpen &&
+            !(pomodoro.showInAppAlert && Boolean(pomodoro.activeAlert))
+          }
           isElectron={isElectron}
           activeLink={activeMusicLink}
           onActiveLinkChange={setActiveMusicLink}
